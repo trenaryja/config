@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { type ParseArgsOptionDescriptor, parseArgs } from 'node:util'
 import * as R from 'remeda'
+import { GENERATED_GLOBS } from '../eslint/generated-globs.js'
 import { columnLines } from './columns.ts'
 import { findUp, git, gitRoot, messageOf, readManifest, spawn } from './repo.ts'
 
@@ -64,8 +65,9 @@ export const eslint = async (args: readonly string[], ...flags: readonly string[
 }
 
 export const fmt = async (...flags: readonly string[]) => {
-	const dirs = await memberDirs()
-	return ['bun', 'fmt', '--no-script', ...flags, ...(dirs.length > 0 ? ['.', ...dirs.map((dir) => `!${dir}`)] : [])]
+	const skipped = [...(await memberDirs()), ...GENERATED_GLOBS.map((glob) => glob.replace(/\/$/, ''))]
+	/** bun fmt drops a negation that ends in `/` */
+	return ['bun', 'fmt', '--no-script', ...flags, '.', ...skipped.map((path) => `!${path}`)]
 }
 
 type Option = ParseArgsOptionDescriptor & { about: string; value?: string }
