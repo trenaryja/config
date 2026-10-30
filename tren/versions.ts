@@ -108,12 +108,11 @@ const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnTyp
 			? `engines ${engine}`
 			: undefined
 	}
+	const matching = (dep: string) =>
+		rules.filter((rule) => [...rule.matchDepNames, ...rule.matchPackageNames].includes(dep))
 	const blockedBy = (dep: string, version: string) =>
-		rules.filter(
-			(rule) =>
-				[...rule.matchDepNames, ...rule.matchPackageNames].includes(dep) &&
-				rule.allowedVersions !== undefined &&
-				!Bun.semver.satisfies(version, rule.allowedVersions),
+		matching(dep).filter(
+			(rule) => rule.allowedVersions !== undefined && !Bun.semver.satisfies(version, rule.allowedVersions),
 		)
 	/** peer ranges that stop `dep` at its newest, judging deps in `moving` at their newest too */
 	const peerHolds = (dep: string, { newest }: Candidate, moving: ReadonlySet<string>) => [
@@ -170,12 +169,38 @@ const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnTyp
 			? { ...found, message: `${message}: ${reasons.join('; ')}`, reason: reasons.join('; '), hold: true }
 			: { ...found, message }
 	})
-	return { behind, unknown }
+	/** an exact spec holds while a peer range pins it or a described renovate rule names it; a behind pin is already a `behind` finding */
+	const pins = R.entries(deps).flatMap(([dep, { spec, current, holders }]): Found[] => {
+		const exact = /^=?(\d+)\.(\d+)\.(\d+)(-[\w.]+)?$/.exec(spec.replace(/^npm:.+@/, ''))
+		if (!exact || !current || candidates.has(dep)) return []
+		const [, major, minor, patch, prerelease] = exact
+		const next = prerelease ? `${major}.${minor}.${patch}` : `${major}.${minor}.${Number(patch) + 1}`
+		const reasons = [
+			...holders
+				.filter(({ range }) => !Bun.semver.satisfies(next, range))
+				.map(({ holder, range }) => `${holder} peers ${range}`),
+			...matching(dep).flatMap((rule) => (rule.description ? `renovate: ${rule.description}` : [])),
+		]
+		const message = `${dep} is pinned to ${spec}`
+		return reasons.length > 0
+			? [{ path: manifest, message: `${message}: ${reasons.join('; ')}`, reason: reasons.join('; '), hold: true }]
+			: [
+					{
+						path: manifest,
+						message: `${message} with no peer range or described renovate rule behind it; use ^${current}, or give a rule a description saying why`,
+					},
+				]
+	})
+	return { behind, unknown, pins }
 }
 
 /** `unknown` = deps the check cannot judge (not installed, registry down); callers fail on them */
 export const behindFindings = async (root: string, manifests: readonly string[]) => {
 	const rules = await renovateRules(root)
 	const found = await Promise.all(manifests.map((manifest) => behindIn(root, manifest, rules)))
-	return { behind: found.flatMap((result) => result.behind), unknown: found.flatMap((result) => result.unknown) }
+	return {
+		behind: found.flatMap((result) => result.behind),
+		unknown: found.flatMap((result) => result.unknown),
+		pins: found.flatMap((result) => result.pins),
+	}
 }
