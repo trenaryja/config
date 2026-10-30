@@ -25,18 +25,19 @@ const CAP_KB = {
 	},
 }
 
+// a fatal parse error carries no position
+const lintMessage = z.object({
+	ruleId: z.string().nullable(),
+	line: z.number().optional(),
+	column: z.number().optional(),
+	message: z.string(),
+})
+
 const lintResults = z.array(
 	z.object({
 		filePath: z.string(),
-		// a fatal parse error carries no position
-		messages: z.array(
-			z.object({
-				ruleId: z.string().nullable(),
-				line: z.number().optional(),
-				column: z.number().optional(),
-				message: z.string(),
-			}),
-		),
+		messages: z.array(lintMessage),
+		suppressedMessages: z.array(lintMessage).default([]),
 	}),
 )
 
@@ -46,6 +47,8 @@ const hitSchema = z.object({
 	line: z.number().optional(),
 	column: z.number().optional(),
 	message: z.string(),
+	/** an inline directive covers it: the eslint column already holds it */
+	suppressed: z.literal(true).optional(),
 })
 
 /** an entry from before `scannedAt` existed reads as 0: scanned at the epoch, so stale */
@@ -140,12 +143,16 @@ const lintRepository = async (repository: string, working: boolean, ...flags: re
 			: { results: [], unlinted: [] }
 		hits.push(
 			...results.flatMap((result) =>
-				result.messages.map((message) => ({
+				[
+					...result.messages,
+					...result.suppressedMessages.map((message) => ({ ...message, suppressed: true as const })),
+				].map((message) => ({
 					check: message.ruleId ?? DIRECTIVE,
 					path: relative(root, result.filePath),
 					line: message.line,
 					column: message.column,
 					message: message.message,
+					...('suppressed' in message && { suppressed: message.suppressed }),
 				})),
 			),
 			...unlinted.map((file) => ({
@@ -178,7 +185,7 @@ export const scan = async (repos: readonly string[] = [], onProgress?: (done: nu
 			repo: repository,
 			scannedAt,
 			baseline: await lintRepository(repository, false, '--report-unused-disable-directives'),
-			working: await lintRepository(repository, true, '--no-inline-config'),
+			working: await lintRepository(repository, true, '--report-unused-disable-directives'),
 		}
 		console.log(`  ${repository}: ${result.working.length} live`)
 		out.push(result)
@@ -234,10 +241,12 @@ const lintCell = (residue: Finding[], notes: Finding[] = []): Cell => ({ path: L
 const scanCell = (result: Scan) => {
 	const [before, after] = [new Set(result.baseline.map(key)), new Set(result.working.map(key))]
 	return lintCell(
-		result.working.map((hit) => ({
-			...hit,
-			message: `${hit.check}: ${hit.message}${before.has(key(hit)) ? '' : ' (new)'}`,
-		})),
+		result.working
+			.filter((hit) => !hit.suppressed)
+			.map((hit) => ({
+				...hit,
+				message: `${hit.check}: ${hit.message}${before.has(key(hit)) ? '' : ' (new)'}`,
+			})),
 		result.baseline
 			.filter((hit) => !after.has(key(hit)))
 			.map((hit) => ({ ...hit, message: `silenced: ${hit.check}`, hold: true as const })),
