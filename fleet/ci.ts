@@ -1,4 +1,4 @@
-import { mkdtemp, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import * as R from 'remeda'
@@ -11,7 +11,13 @@ import { eachRepo, findConsumers, GIT, manifests } from './discover.ts'
 const JOBS = 2
 
 const shell = async (cwd: string, cmd: readonly string[]) => {
-	const proc = Bun.spawn(['sh', '-c', 'exec "$@" 2>&1', 'sh', ...cmd], { cwd, stdout: 'pipe', stdin: 'ignore' })
+	const proc = Bun.spawn(['sh', '-c', 'exec "$@" 2>&1', 'sh', ...cmd], {
+		cwd,
+		stdout: 'pipe',
+		stdin: 'ignore',
+		/** as ci.yml sets it: env.ts would demand runtime secrets a CI run never holds */
+		env: { ...process.env, SKIP_ENV_VALIDATION: '1' },
+	})
 	const output = Bun.stripANSI(await proc.stdout.text())
 	return { code: await proc.exited, output }
 }
@@ -56,14 +62,6 @@ const check = async (repository: string, tarball: string) => {
 	try {
 		const added = await shell(root, ['git', 'worktree', 'add', '--detach', worktree, 'HEAD'])
 		if (added.code) return row('error', tail(added.output))
-		/** a worktree has no untracked env files, and a Next build validates env at compile time */
-		const envFiles = await shell(root, ['git', 'ls-files', '-oi', '--exclude-standard', ':(glob)**/.env*'])
-		await Promise.all(
-			envFiles.output
-				.split('\n')
-				.filter(Boolean)
-				.map((path) => symlink(join(root, path), join(worktree, path))),
-		)
 		const targets = await declaring(worktree, repository)
 		if (targets.length === 0) return row('error', `no package.json declares ${self.name} as a dependency`)
 		const ci = await ciCommand(worktree)
