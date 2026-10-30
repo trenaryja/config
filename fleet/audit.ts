@@ -204,11 +204,11 @@ export const CANONICAL: Table<Row> = {
 	columns: KINDS.map((kind) => ({
 		key: kind,
 		view: (row) => view(row, kind),
-		/** the count the cell shows, so holds rank with failures; absent sorts before clean so an unexpected file never hides among the ✓ */
+		/** absent < clean < holds < failures, each by count: tones stay grouped and an absent file never hides among the ✓; holds map n into [½, 1), below any failure */
 		sort: (row) => {
 			const cell = row.cells[kind]
 			if (!cell) return -1
-			return isClean(cell) ? cell.notes.length : cell.residue.length
+			return isClean(cell) ? cell.notes.length / (cell.notes.length + 1) : cell.residue.length
 		},
 	})),
 }
