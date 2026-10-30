@@ -16,7 +16,7 @@ type Detail = {
 }
 
 /** `badge` renders `text` as a pill in `tone`; otherwise `tone` colours the cell */
-export type View = { text: string; tone?: string; badge?: true; detail?: Detail }
+export type View = { text: string; tone?: string; badge?: true; detail?: Detail; rescan?: string }
 
 export type Column<Row> = { key: string; view: (row: Row) => View; sort: (row: Row) => number }
 
@@ -66,8 +66,12 @@ const modal = ({ title, lines, raw, label, button = '', hint }: Detail, text: st
 	<form method="dialog" class="modal-action"><button class="btn btn-sm">close</button></form></div>
 	<form method="dialog" class="modal-backdrop"><button>close</button></form></dialog>`
 
-const renderView = ({ text, tone, badge, detail }: View) => {
-	if (detail) return `<td class="text-center">${modal(detail, text)}</td>`
+/** posts to the dashboard's /scan, which lints just this repo */
+const rescanButton = (repo: string) =>
+	`<form method="post" action="/scan" class="inline"><input type="hidden" name="repo" value="${escape(repo)}"><button class="btn btn-xs btn-primary btn-soft" title="bun fleet lint scan ${escape(repo)}">rescan</button></form>`
+
+const renderView = ({ text, tone, badge, detail, rescan }: View) => {
+	if (detail) return `<td class="text-center">${modal(detail, text)}${rescan ? rescanButton(rescan) : ''}</td>`
 	if (badge)
 		return `<td class="text-center"><span class="badge badge-soft badge-sm ${tone}">${escape(text)}</span></td>`
 	return `<td class="text-center tabular-nums whitespace-nowrap ${tone ?? (text === '·' ? 'text-base-content/30' : '')}">${escape(text)}</td>`

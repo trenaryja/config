@@ -9,7 +9,16 @@ import { lintCells, scannedAt } from './lint.ts'
 import { block, detailsOf, formatTable, type Table, type View } from './table.ts'
 
 /** `undefined` = file absent and not expected there; `notes` = holds: they pass, and each is a goal to remove */
-export type Cell = { path: string; residue: Finding[]; notes: Finding[]; raw: string } | undefined
+export type Cell =
+	| {
+			path: string
+			residue: Finding[]
+			notes: Finding[]
+			raw: string
+			/** the consumer whose lint scan would refresh this cell */
+			rescan?: string
+	  }
+	| undefined
 
 type Probe = { path: string; raw: string; expected: boolean }
 
@@ -173,6 +182,7 @@ const view = (row: Row, kind: Kind): View => {
 	const count = holds ? cell.notes.length : cell.residue.length
 	return {
 		text: holds ? '✓*' : `✗${count}`,
+		rescan: cell.rescan,
 		detail: {
 			title: `${label(row)}/${cell.path}`,
 			label: String(count),

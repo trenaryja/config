@@ -11,11 +11,11 @@ import { lint, scan, scannedAt } from './lint.ts'
 let scanning: string | undefined
 let scanError: string | undefined
 
-const startScan = () => {
+const startScan = (repos: readonly string[]) => {
 	if (scanning) return
 	scanning = '0/?'
 	scanError = undefined
-	void scan((done, total) => (scanning = `${done}/${total}`))
+	void scan(repos, (done, total) => (scanning = `${done}/${total}`))
 		.catch((error: unknown) => (scanError = messageOf(error)))
 		.finally(() => (scanning = undefined))
 }
@@ -80,9 +80,9 @@ const COMMANDS = {
 							},
 						),
 					'/scan': {
-						POST: (request) => {
+						POST: async (request) => {
 							if (!fromOwnPage(request)) return new Response('cross-site', { status: 403 })
-							startScan()
+							startScan(new URLSearchParams(await request.text()).getAll('repo'))
 							return Response.redirect('/', 303)
 						},
 					},

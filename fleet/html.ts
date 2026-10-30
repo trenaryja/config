@@ -14,9 +14,10 @@ export const formatBoard = (
 ) => {
 	const { unpushed, unlinked, clean } = totals(gitRows)
 	const offCount = (kind: Kind) => rows.filter((row) => !isClean(row.cells[kind])).length
+	const stale = R.unique(rows.flatMap((row) => row.cells.lint?.rescan ?? []))
 	return `<header class="flex flex-wrap items-center gap-3"><h1 class="grow text-2xl font-bold">fleet</h1>
 <span class="text-sm text-base-content/60">${scannedAt ? `linted ${scannedAt.toLocaleString()}` : 'never linted'}</span>
-${scanError ? `<span class="badge badge-error badge-soft" title="${escape(scanError)}">scan failed: ${escape(scanError)}</span>` : ''}<form method="post" action="/scan"><button class="btn btn-sm btn-primary" ${scanning ? 'disabled' : ''}>${scanning ? `<span class="loading loading-spinner loading-xs"></span>linting ${scanning}` : 'lint fleet'}</button></form></header>
+${scanError ? `<span class="badge badge-error badge-soft" title="${escape(scanError)}">scan failed: ${escape(scanError)}</span>` : ''}<form method="post" action="/scan"><button class="btn btn-sm btn-primary" ${scanning ? 'disabled' : ''}>${scanning ? `<span class="loading loading-spinner loading-xs"></span>linting ${scanning}` : 'lint fleet'}</button></form>${stale.length ? `<form method="post" action="/scan">${stale.map((repo) => `<input type="hidden" name="repo" value="${escape(repo)}">`).join('')}<button class="btn btn-sm btn-soft btn-primary" ${scanning ? 'disabled' : ''}>lint ${stale.length} stale</button></form>` : ''}</header>
 <div role="tablist" class="tabs tabs-lift">
 <input type="radio" name="board" role="tab" class="tab" aria-label="canonical" checked>
 <div role="tabpanel" class="tab-content bg-base-200 border-base-300 rounded-box p-3 sm:p-4">

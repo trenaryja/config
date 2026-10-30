@@ -5,7 +5,7 @@ import * as R from 'remeda'
 import { z } from 'zod'
 import { type Finding, location } from '../tren/doctor.ts'
 import { ESLINT_FILES } from '../tren/presets.ts'
-import { CODE, findUp, git, messageOf, trackedFiles } from '../tren/repo.ts'
+import { CODE, findUp, git, trackedFiles } from '../tren/repo.ts'
 import { type Command, dispatch, MISUSE } from '../tren/run.ts'
 import type { Cell } from './audit.ts'
 import { envNumber, findConsumers, GIT } from './discover.ts'
@@ -48,8 +48,10 @@ const hitSchema = z.object({
 	message: z.string(),
 })
 
+/** an entry from before `scannedAt` existed reads as 0: scanned at the epoch, so stale */
 const scanSchema = z.object({
 	repo: z.string(),
+	scannedAt: z.number().default(0),
 	baseline: z.array(hitSchema),
 	working: z.array(hitSchema),
 })
@@ -156,28 +158,36 @@ const lintRepository = async (repository: string, working: boolean, ...flags: re
 	return hits
 }
 
-export const scan = async (onProgress?: (done: number, total: number) => void) => {
+/** named repos merge into the cache and every other entry stays; none named scans every consumer */
+export const scan = async (repos: readonly string[] = [], onProgress?: (done: number, total: number) => void) => {
 	const consumers = await findConsumers()
+	const unknown = repos.filter((name) => !consumers.includes(name))
+	if (unknown.length) throw new Error(`not a consumer: ${unknown.join(', ')}; consumers: ${consumers.join(', ')}`)
+	const targets = repos.length ? R.unique(repos) : consumers
 	console.error(
-		`Scanning ${consumers.length} consumers (RSS caps ${CAP_KB.chunk} KB per chunk, ${CAP_KB.file} KB per file): ${consumers.join(', ')}\n`,
+		`Scanning ${targets.length} consumers (RSS caps ${CAP_KB.chunk} KB per chunk, ${CAP_KB.file} KB per file): ${targets.join(', ')}\n`,
 	)
 	const out: Scan[] = []
-	onProgress?.(0, consumers.length)
+	onProgress?.(0, targets.length)
 
-	for (const repository of consumers) {
+	for (const repository of targets) {
+		/** stamped before linting: a commit landing mid-scan leaves the entry stale */
+		const scannedAt = Date.now()
 		/** most consumers aren't green today: raw counts are noise, only the diff vs the installed config means anything */
 		const result = {
 			repo: repository,
+			scannedAt,
 			baseline: await lintRepository(repository, false, '--report-unused-disable-directives'),
 			working: await lintRepository(repository, true, '--no-inline-config'),
 		}
 		console.log(`  ${repository}: ${result.working.length} live`)
 		out.push(result)
-		onProgress?.(out.length, consumers.length)
+		onProgress?.(out.length, targets.length)
 	}
 
+	const kept = repos.length ? (await readScans()).filter((entry) => !targets.includes(entry.repo)) : []
 	const temp = `${CACHE}.${process.pid}.tmp`
-	await Bun.write(temp, JSON.stringify(out, null, 2))
+	await Bun.write(temp, JSON.stringify([...kept, ...out], null, 2))
 	await rename(temp, CACHE)
 	console.log(`\nCached to ${CACHE}`)
 	return 0
@@ -198,13 +208,21 @@ const loadScans = async () => {
 	return parsed.data
 }
 
+/** a cache that is missing or in an unreadable format has no entries: every repo reads as never linted */
+const readScans = () => loadScans().catch(() => [])
+
 export const scannedAt = () => (cache().size ? new Date(cache().lastModified) : undefined)
 
-/** a rule switched on since the scan reads as 0 hits, not as unscanned */
+const configChanged = () => Bun.file(`${import.meta.dir}/../eslint/index.js`).lastModified
+
+const rescanCommand = (repos: readonly string[]) => `bun fleet lint scan ${repos.join(' ')}`
+
+/** a rule switched on since a repo's scan reads as 0 hits there, not as unscanned */
 const freshScans = async () => {
 	const scans = await loadScans()
-	if (Bun.file(`${import.meta.dir}/../eslint/index.js`).lastModified > cache().lastModified)
-		throw new Error(`stale: ${CACHE} predates eslint/index.js; run bun fleet lint scan`)
+	const old = scans.filter((entry) => entry.scannedAt < configChanged()).map((entry) => entry.repo)
+	if (old.length)
+		throw new Error(`stale: ${old.join(', ')} scanned before eslint/index.js changed; run ${rescanCommand(old)}`)
 	return scans
 }
 
@@ -226,23 +244,31 @@ const scanCell = (result: Scan) => {
 	)
 }
 
-const unlint = (message: string) => lintCell([{ check: 'lint', path: LINT_PATH, message }])
+const unlint = (message: string, rescan: string): Cell => ({
+	path: LINT_PATH,
+	residue: [{ check: 'lint', path: LINT_PATH, message }],
+	notes: [],
+	raw: '',
+	rescan,
+})
 
-/** a consumer's lint cell, or the reason it has none: a cache that is missing, stale or old-format never reads as clean */
+/** a consumer's lint cell, or the reason it has none: a repo missing from the cache, or scanned before it or the config changed, never reads as clean */
 export const lintCells = async (consumers: readonly string[]) => {
-	const scans = await freshScans().catch(messageOf)
+	const scans = await readScans()
 	return (repository: string) => {
 		if (!consumers.includes(repository)) return
-		if (typeof scans === 'string') return unlint(scans)
+		const command = rescanCommand([repository])
 		const cached = scans.find((found) => found.repo === repository)
-		if (!cached) return unlint(`never linted: ${repository} is not in ${CACHE}; run bun fleet lint scan`)
+		if (!cached) return unlint(`never linted: ${repository} is not in ${CACHE}; run ${command}`, repository)
 		const root = `${GIT}/${repository}`
 		const changed = Number(git(root, 'log', '-1', '--format=%ct')) * 1000
 		// the index moves on every add and checkout, which a commit date alone misses
 		const staged =
 			statSync(resolve(root, git(root, 'rev-parse', '--git-path', 'index')), { throwIfNoEntry: false })?.mtimeMs ?? 0
-		return Math.max(changed, staged) > cache().lastModified
-			? unlint(`stale: ${repository} changed after the last scan; run bun fleet lint scan`)
+		if (Math.max(changed, staged) > cached.scannedAt)
+			return unlint(`stale: ${repository} changed after its last scan; run ${command}`, repository)
+		return configChanged() > cached.scannedAt
+			? unlint(`stale: ${repository} was scanned before eslint/index.js changed; run ${command}`, repository)
 			: scanCell(cached)
 	}
 }
@@ -294,8 +320,9 @@ const rule = async ([ruleId]: readonly string[]) => {
 
 const LINT = {
 	scan: {
-		about: 'lint every consumer with the installed and the working config, and cache the hits',
-		run: () => scan(),
+		about: 'lint the named consumers, or every one, with the installed and the working config, and cache the hits',
+		args: '[repo…]',
+		run: (repos) => scan(repos),
 	},
 	report: { about: 'what the working config adds, silences and leaves, from the cache', run: report },
 	rule: { about: 'every hit of one rule with inline disables ignored, from the cache', args: '<ruleId>', run: rule },
