@@ -5,7 +5,11 @@ import { installedDeps } from './deps.ts'
 import type { Found } from './doctor.ts'
 import { depsOf, messageOf, readJson, readManifest, strings } from './repo.ts'
 
-const latestSchema = z.object({ version: z.string(), peerDependencies: strings.default({}) })
+const latestSchema = z.object({
+	version: z.string(),
+	peerDependencies: strings.default({}),
+	deprecated: z.string().optional(),
+})
 type Latest = z.infer<typeof latestSchema>
 const registry = new Map<string, Promise<Latest | undefined>>()
 /** undefined for a package the registry doesn't know (private, git); rejects when the registry can't answer */
@@ -88,9 +92,10 @@ const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnTyp
 			if (!current) return { dep, problem: 'is not installed: run bun install' }
 			try {
 				const newest = await latest(registryName(spec, dep))
+				const deprecated = newest?.deprecated
 				return newest && Bun.semver.order(newest.version, current) > 0
-					? { dep, candidate: { current, newest } }
-					: { dep }
+					? { dep, deprecated, candidate: { current, newest } }
+					: { dep, deprecated }
 			} catch (error) {
 				return { dep, problem: `registry unreachable: ${messageOf(error)}` }
 			}
@@ -99,6 +104,10 @@ const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnTyp
 	/** a dep whose state can't be judged: reads as failing, never as up to date */
 	const unknown = checks.flatMap(({ dep, problem }) =>
 		problem ? { dep, path: manifest, message: `${dep} ${problem}` } : [],
+	)
+	/** npm marks the whole package dead on its latest version, with the maintainer's pointer to what replaces it */
+	const deprecated = checks.flatMap(({ dep, deprecated: notice }) =>
+		notice ? { path: manifest, message: `${dep} is deprecated: ${notice}` } : [],
 	)
 	const candidates = new Map(checks.flatMap(({ dep, candidate }) => (candidate ? [[dep, candidate] as const] : [])))
 	const engineOf = (dep: string, version: string) => {
@@ -191,7 +200,7 @@ const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnTyp
 					},
 				]
 	})
-	return { behind, unknown, pins }
+	return { behind, unknown, pins, deprecated }
 }
 
 /** `unknown` = deps the check cannot judge (not installed, registry down); callers fail on them */
@@ -202,5 +211,6 @@ export const behindFindings = async (root: string, manifests: readonly string[])
 		behind: found.flatMap((result) => result.behind),
 		unknown: found.flatMap((result) => result.unknown),
 		pins: found.flatMap((result) => result.pins),
+		deprecated: found.flatMap((result) => result.deprecated),
 	}
 }
