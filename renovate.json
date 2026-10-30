@@ -1,4 +1,28 @@
 {
 	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
-	"extends": ["github>trenaryja/config//renovate/base"]
+	"extends": ["github>trenaryja/config//renovate/base"],
+	"packageRules": [
+		{
+			"description": "Lint and format results move with this package's releases, not with each consumer's install: these stay exact, and a bump ships as a release",
+			"matchPackageNames": [
+				"@eslint/js",
+				"@next/eslint-plugin-next",
+				"eslint",
+				"eslint-import-resolver-typescript",
+				"eslint-plugin-de-morgan",
+				"eslint-plugin-import-x",
+				"eslint-plugin-jsx-a11y-x",
+				"eslint-plugin-react-hooks",
+				"eslint-plugin-regexp",
+				"eslint-plugin-unicorn",
+				"globals",
+				"prettier",
+				"prettier-plugin-organize-imports",
+				"prettier-plugin-packagejson",
+				"prettier-plugin-tailwindcss",
+				"typescript-eslint"
+			],
+			"rangeStrategy": "pin"
+		}
+	]
 }
