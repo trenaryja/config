@@ -1,0 +1,152 @@
+import { mkdtemp, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import * as R from 'remeda'
+import self from '../package.json' with { type: 'json' }
+import { messageOf, readManifest } from '../tren/repo.ts'
+import { defineCommand, jsonFlag, MISUSE } from '../tren/run.ts'
+import { eachRepo, findConsumers, GIT, manifests } from './discover.ts'
+
+/** measured 2026-10-30, 24 consumers on 10 cores/16 GB: 2 at once 6:50, 4 at once 6:56 with load 40 and free memory near zero; each ci already fans out (turbo, tsc, next) */
+const JOBS = 2
+
+const shell = async (cwd: string, cmd: readonly string[]) => {
+	const proc = Bun.spawn(['sh', '-c', 'exec "$@" 2>&1', 'sh', ...cmd], { cwd, stdout: 'pipe', stdin: 'ignore' })
+	const output = Bun.stripANSI(await proc.stdout.text())
+	return { code: await proc.exited, output }
+}
+
+/** every step must pass; the first failure's output is what the row shows */
+const steps = async (...commands: readonly (readonly [cwd: string, cmd: readonly string[]])[]) => {
+	for (const [cwd, cmd] of commands) {
+		const result = await shell(cwd, cmd)
+		if (result.code) return result
+	}
+}
+
+const tail = (output: string) => output.trim().split('\n').slice(-6).join('\n')
+
+/** wherever the consumer declares this package: a workspace root and its members each get their own `bun add` */
+const declaring = async (worktree: string, repository: string) =>
+	R.pipe(
+		await Promise.all(
+			manifests(repository).map(async (path) => {
+				const manifest = await readManifest(join(worktree, path))
+				const field = [manifest.devDependencies, manifest.dependencies].findIndex((deps) =>
+					Object.hasOwn(deps, self.name),
+				)
+				return { directory: join(worktree, path, '..'), dev: field === 0, declared: field !== -1 }
+			}),
+		),
+		R.filter((found) => found.declared),
+	)
+
+const ciCommand = async (worktree: string) =>
+	'ci' in (await readManifest(join(worktree, 'package.json'))).scripts
+		? ['bun', 'run', 'ci']
+		: ['bun', 'run', 'tren', 'ci']
+
+const MARK = { ok: '✓', hold: 'hold', fail: '✗', error: 'error' }
+
+/** red with the working copy is a regression only if the installed version passes: a repo red on both is a pre-existing hold */
+const check = async (repository: string, tarball: string) => {
+	const row = (status: keyof typeof MARK, output = '') => ({ repo: repository, status, tail: output })
+	const root = `${GIT}/${repository}`
+	const worktree = await mkdtemp(join(tmpdir(), 'fleet-ci-'))
+	try {
+		const added = await shell(root, ['git', 'worktree', 'add', '--detach', worktree, 'HEAD'])
+		if (added.code) return row('error', tail(added.output))
+		/** a worktree has no untracked env files, and a Next build validates env at compile time */
+		const envFiles = await shell(root, ['git', 'ls-files', '-oi', '--exclude-standard', ':(glob)**/.env*'])
+		await Promise.all(
+			envFiles.output
+				.split('\n')
+				.filter(Boolean)
+				.map((path) => symlink(join(root, path), join(worktree, path))),
+		)
+		const targets = await declaring(worktree, repository)
+		if (targets.length === 0) return row('error', `no package.json declares ${self.name} as a dependency`)
+		const ci = await ciCommand(worktree)
+		const red = await steps(
+			...targets.map(
+				({ directory, dev }) =>
+					[directory, ['bun', 'add', ...(dev ? ['-d'] : []), `${self.name}@file:${tarball}`]] as const,
+			),
+			[worktree, ci],
+		)
+		if (!red) return row('ok')
+		const baseline = await steps(
+			[worktree, ['git', 'checkout', '--', '.']],
+			[worktree, ['bun', 'install']],
+			[worktree, ci],
+		)
+		return row(baseline ? 'hold' : 'fail', tail(red.output))
+	} catch (error) {
+		return row('error', messageOf(error))
+	} finally {
+		await shell(root, ['git', 'worktree', 'remove', '--force', worktree])
+		await shell(root, ['git', 'worktree', 'prune'])
+	}
+}
+
+/** the pre-release gate: every consumer's ci against the package as it would publish, vs the version it has installed */
+export const ci = defineCommand({
+	bin: 'bun fleet',
+	positionals: '[<repo>...]',
+	options: {
+		json: jsonFlag('one { repo, status, tail } per repo'),
+		jobs: { type: 'string', value: 'n', about: `repos at once (default ${JOBS})` },
+	},
+	details: `Packs the working copy once, then per consumer: a detached worktree of HEAD (the checkout itself is never touched), the tarball installed wherever it is declared, then its ci script (or tren ci).\nRed with the tarball: red with the installed version too is a pre-existing hold; green there is a regression.\nA repo that cannot be tested is an error row and fails the run.`,
+	run: async ({ positionals, values }) => {
+		const jobs = Number(values.jobs ?? JOBS)
+		const consumers = await findConsumers()
+		const unknown = positionals.filter((name) => !consumers.includes(name))
+		const misuse =
+			!Number.isSafeInteger(jobs) || jobs < 1
+				? `--jobs ${values.jobs} is not a positive integer`
+				: unknown.length > 0
+					? `not a consumer: ${unknown.join(', ')}; valid: ${consumers.join(', ')}`
+					: ''
+		if (misuse) {
+			console.error(`bun fleet ci: ${misuse}`)
+			return MISUSE
+		}
+		const scratch = await mkdtemp(join(tmpdir(), 'fleet-ci-pack-'))
+		try {
+			const tarball = join(scratch, 'config.tgz')
+			const packed = await shell(resolve(import.meta.dir, '..'), [
+				'bun',
+				'pm',
+				'pack',
+				'--quiet',
+				'--filename',
+				tarball,
+			])
+			if (packed.code) throw new Error(`bun pm pack failed:\n${tail(packed.output)}`)
+			const rows = await eachRepo(
+				positionals.length > 0 ? positionals : consumers,
+				async (repository) => {
+					const row = await check(repository, tarball)
+					if (!values.json)
+						console.log(
+							`${MARK[row.status].padEnd(5)} ${row.repo}${row.tail ? `\n${row.tail.replaceAll(/^/gm, ' '.repeat(8))}` : ''}`,
+						)
+					return row
+				},
+				jobs,
+			)
+			const counts = R.countBy(rows, (row) => row.status)
+			if (values.json) console.log(JSON.stringify(rows, null, '\t'))
+			else
+				console.log(
+					`\n${rows.length} repos: ${R.entries(MARK)
+						.map(([status]) => `${counts[status] ?? 0} ${status}`)
+						.join(', ')}`,
+				)
+			return rows.some((row) => row.status === 'fail' || row.status === 'error') ? 1 : 0
+		} finally {
+			await rm(scratch, { recursive: true, force: true })
+		}
+	},
+})

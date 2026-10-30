@@ -22,11 +22,11 @@ export const envNumber = (name: string, fallback: number) => {
 /** each repo runs about six git processes, and an audit parses a whole repo; eight at a time keeps the machine responsive over ~40 repos */
 const CONCURRENCY = 8
 
-export const eachRepo = async <T, U>(items: readonly T[], fn: (item: T) => Promise<U>) => {
+export const eachRepo = async <T, U>(items: readonly T[], fn: (item: T) => Promise<U>, limit = CONCURRENCY) => {
 	const results: U[] = []
 	const queue = items.entries()
 	await Promise.all(
-		R.range(0, CONCURRENCY).map(async () => {
+		R.range(0, limit).map(async () => {
 			for (const [index, item] of queue) results[index] = await fn(item)
 		}),
 	)

@@ -1,6 +1,7 @@
 import { messageOf } from '../tren/repo.ts'
 import { type Command, dispatch, MISUSE } from '../tren/run.ts'
 import { audit, formatText } from './audit.ts'
+import { ci } from './ci.ts'
 import { doctor } from './doctor.ts'
 import { formatGit, gitAudit } from './git.ts'
 import { formatBoard } from './html.ts'
@@ -48,6 +49,11 @@ const COMMANDS = {
 		about: "tren doctor's findings for the named repos, or every consumer",
 		args: '[repo|check…]',
 		run: doctor,
+	},
+	ci: {
+		about: "pre-release gate: every consumer's ci against the packed working copy, regressions vs pre-existing reds",
+		args: '[repo…]',
+		run: ci,
 	},
 	lint: {
 		about: 'lint the fleet with the working config: `bun fleet lint` lists the commands',
