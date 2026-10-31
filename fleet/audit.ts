@@ -171,6 +171,17 @@ export const isClean = (cell: Cell) => !cell?.residue.length
 
 export const label = (row: Row) => (row.dir === '.' ? row.repo : `${row.repo}/${row.dir}`)
 
+/** every hold in the fleet, for the dashboard's holds count */
+export const holdsDetail = (rows: readonly Row[]) => {
+	const lines = rows.flatMap((row) =>
+		KINDS.flatMap((kind) => row.cells[kind]?.notes ?? []).map((finding) => ({
+			text: `${row.repo}/${describeFinding(finding)}`,
+			tone: 'bg-info/10',
+		})),
+	)
+	return { title: `${lines.length} holds, each a goal to remove`, lines }
+}
+
 export const cleanCount = (rows: readonly Row[]) =>
 	rows.filter((row) => KINDS.every((kind) => isClean(row.cells[kind]))).length
 
@@ -186,7 +197,7 @@ const view = (row: Row, kind: Kind): View => {
 		detail: {
 			title: `${label(row)}/${cell.path}`,
 			label: String(count),
-			button: holds ? 'btn-info' : 'btn-warning',
+			button: `btn-xs btn-soft ${holds ? 'btn-info' : 'btn-warning'}`,
 			hint: holds ? 'holds: each passes, and each is a goal to remove' : undefined,
 			lines: [
 				...cell.residue.map((finding) => ({ text: describeFinding(finding), tone: 'bg-warning/10' })),

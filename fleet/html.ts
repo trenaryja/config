@@ -1,7 +1,7 @@
 import * as R from 'remeda'
-import { CANONICAL, cleanCount, isClean, type Kind, KINDS, type Row } from './audit.ts'
+import { CANONICAL, cleanCount, holdsDetail, isClean, type Kind, KINDS, type Row } from './audit.ts'
 import { byStatus, GIT_TABLE, type RepositoryGit, totals } from './git.ts'
-import { escape, renderTable } from './table.ts'
+import { escape, modal, renderTable } from './table.ts'
 
 const stat = (title: string, value: string | number, tone: string) =>
 	`<div class="stat bg-base-100 rounded-box shadow-md p-4"><div class="stat-title">${title}</div><div class="stat-value text-3xl sm:text-4xl ${tone}">${value}</div></div>`
@@ -14,6 +14,7 @@ export const formatBoard = (
 ) => {
 	const { unpushed, unlinked, clean } = totals(gitRows)
 	const offCount = (kind: Kind) => rows.filter((row) => !isClean(row.cells[kind])).length
+	const holds = holdsDetail(rows)
 	const stale = R.unique(rows.flatMap((row) => row.cells.lint?.rescan ?? []))
 	return `<header class="flex flex-wrap items-center gap-3"><h1 class="grow text-2xl font-bold">fleet</h1>
 <span class="text-sm text-base-content/60">${scannedAt ? `linted ${scannedAt.toLocaleString()}` : 'never linted'}</span>
@@ -22,11 +23,7 @@ ${scanError ? `<span class="badge badge-error badge-soft" title="${escape(scanEr
 <input type="radio" name="board" role="tab" class="tab" aria-label="canonical" checked>
 <div role="tabpanel" class="tab-content bg-base-200 border-base-300 rounded-box p-3 sm:p-4">
 <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-${stat('canonical', `${cleanCount(rows)}/${rows.length}`, 'text-success')}${stat(
-		'holds',
-		R.sumBy(rows, (row) => R.sumBy(KINDS, (kind) => row.cells[kind]?.notes.length ?? 0)),
-		'text-info',
-	)}${KINDS.map((kind) => stat(`${kind} off`, offCount(kind), 'text-warning')).join('')}</div>
+${stat('canonical', `${cleanCount(rows)}/${rows.length}`, 'text-success')}${stat('holds', modal({ ...holds, button: 'btn-ghost btn-lg text-3xl sm:text-4xl text-info px-0' }, String(holds.lines.length)), 'text-info')}${KINDS.map((kind) => stat(`${kind} off`, offCount(kind), 'text-warning')).join('')}</div>
 ${renderTable(CANONICAL, rows)}</div>
 <input type="radio" name="board" role="tab" class="tab" aria-label="git">
 <div role="tabpanel" class="tab-content bg-base-200 border-base-300 rounded-box p-3 sm:p-4"><div class="grid grid-cols-3 gap-3">

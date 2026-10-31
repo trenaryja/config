@@ -4,7 +4,7 @@ import { columnLines } from '../tren/columns.ts'
 type Line = { text: string; tone: string; prefix?: string }
 
 /** what opens from a cell: a dialog on the dashboard, a block of lines in the text report */
-type Detail = {
+export type Detail = {
 	title: string
 	lines: readonly Line[]
 	/** the file's contents; its presence widens the dialog */
@@ -58,8 +58,8 @@ export const block = (title: string, lines: readonly Line[]) =>
 		: []
 
 /** a dialog, not an inline disclosure: expanding inside a cell widens its column and reflows the whole table */
-const modal = ({ title, lines, raw, label, button = '', hint }: Detail, text: string) =>
-	`<button class="btn btn-xs btn-soft ${button} tabular-nums"${hint ? ` title="${hint}"` : ''} onclick="this.nextElementSibling.showModal()">${escape(label ?? text)}</button>
+export const modal = ({ title, lines, raw, label, button = 'btn-xs btn-soft', hint }: Detail, text: string) =>
+	`<button class="btn ${button} tabular-nums"${hint ? ` title="${hint}"` : ''} onclick="this.nextElementSibling.showModal()">${escape(label ?? text)}</button>
 	<dialog class="modal modal-bottom sm:modal-middle text-left"><div class="modal-box ${raw === undefined ? '' : 'sm:max-w-3xl'} space-y-3">
 	<h3 class="font-mono font-bold break-all">${escape(title)}</h3><ul class="font-mono text-xs space-y-1 whitespace-pre-wrap break-words">${lines.map((line) => `<li class="${line.tone} rounded-box px-2 py-1">${escape(line.text)}</li>`).join('')}</ul>
 	${raw ? `<pre class="bg-base-300 rounded-box p-3 text-xs overflow-auto max-h-[50dvh]">${escape(raw)}</pre>` : ''}
