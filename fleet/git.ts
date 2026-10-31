@@ -5,11 +5,11 @@ import { messageOf } from '../tren/repo.ts'
 import { eachRepo, envNumber, findRepos, GIT } from './discover.ts'
 import { block, type Column, detailsOf, formatTable, type Table, type View } from './table.ts'
 
-/** git's whole verdict: a failure squeezed into '' once passed for a clean repo; GIT_CEILING_DIRECTORIES stops an empty `.git` borrowing a parent's repo */
+/** git's whole verdict: a failure squeezed into '' once passed for a clean repo; GIT_CEILING_DIRECTORIES stops an empty `.git` borrowing a parent's repo; GIT_OPTIONAL_LOCKS=0 keeps `status` from rewriting the index, whose mtime the lint column reads as a change */
 const run = async (directory: string, ...args: readonly string[]) => {
 	const proc = Bun.spawn(['git', '-C', directory, ...args], {
 		stderr: 'pipe',
-		env: { ...Bun.env, GIT_CEILING_DIRECTORIES: GIT },
+		env: { ...Bun.env, GIT_CEILING_DIRECTORIES: GIT, GIT_OPTIONAL_LOCKS: '0' },
 	})
 	const [out, err, code] = await Promise.all([proc.stdout.text(), proc.stderr.text(), proc.exited])
 	return { out: out.trim(), err: err.trim(), code }

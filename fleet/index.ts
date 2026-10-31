@@ -10,14 +10,24 @@ import { lint, scan, scannedAt } from './lint.ts'
 
 let scanning: string | undefined
 let scanError: string | undefined
+/** a row's rescan clicked mid-scan runs next, not never */
+const queued = new Set<string>()
 
 const startScan = (repos: readonly string[]) => {
-	if (scanning) return
+	if (scanning) {
+		for (const repo of repos) queued.add(repo)
+		return
+	}
 	scanning = '0/?'
 	scanError = undefined
 	void scan(repos, (done, total) => (scanning = `${done}/${total}`))
 		.catch((error: unknown) => (scanError = messageOf(error)))
-		.finally(() => (scanning = undefined))
+		.finally(() => {
+			scanning = undefined
+			const next = [...queued]
+			queued.clear()
+			if (next.length) startScan(next)
+		})
 }
 
 /**
@@ -83,7 +93,7 @@ const COMMANDS = {
 						POST: async (request) => {
 							if (!fromOwnPage(request)) return new Response('cross-site', { status: 403 })
 							startScan(new URLSearchParams(await request.text()).getAll('repo'))
-							return Response.redirect('/', 303)
+							return Response.redirect(request.headers.get('referer') ?? '/', 303)
 						},
 					},
 				},

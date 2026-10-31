@@ -11,10 +11,10 @@ export const findUp = (directory: string, path: string): string | undefined => {
 	return directory === dirname(directory) ? undefined : findUp(dirname(directory), path)
 }
 
-/** a missing `root` reads as empty: spawning into it throws ENOENT, blamed on git */
+/** a missing `root` reads as empty: spawning into it throws ENOENT, blamed on git; GIT_OPTIONAL_LOCKS=0 keeps a read from rewriting the index, whose mtime fleet's lint column reads as a change */
 export const git = (root: string, ...args: readonly string[]) =>
 	existsSync(root)
-		? Bun.spawnSync(['git', ...args], { cwd: root })
+		? Bun.spawnSync(['git', ...args], { cwd: root, env: { ...Bun.env, GIT_OPTIONAL_LOCKS: '0' } })
 				.stdout.toString()
 				.trim()
 		: ''
