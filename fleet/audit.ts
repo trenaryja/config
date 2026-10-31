@@ -185,8 +185,7 @@ export const holdsDetail = (rows: readonly Row[]) => {
 export const cleanCount = (rows: readonly Row[]) =>
 	rows.filter((row) => KINDS.every((kind) => isClean(row.cells[kind]))).length
 
-const view = (row: Row, kind: Kind): View => {
-	const cell = row.cells[kind]
+const view = (row: Row, cell: Cell): View => {
 	if (!cell) return { text: '·' }
 	const holds = isClean(cell)
 	if (holds && !cell.notes.length) return { text: '✓', tone: 'text-success' }
@@ -208,20 +207,35 @@ const view = (row: Row, kind: Kind): View => {
 	}
 }
 
+/** absent < clean < holds < failures, each by count: tones stay grouped and an absent file never hides among the ✓; holds map n into [½, 1), below any failure */
+const rank = (cell: Cell) => {
+	if (!cell) return -1
+	return isClean(cell) ? cell.notes.length / (cell.notes.length + 1) : cell.residue.length
+}
+
+/** every column's findings in one cell, so one sort brings every row with a failure or hold to the top */
+const flagsOf = (row: Row): Cell => {
+	const cells = KINDS.flatMap((kind) => row.cells[kind] ?? [])
+	return {
+		path: 'flags',
+		residue: cells.flatMap((cell) => cell.residue),
+		notes: cells.flatMap((cell) => cell.notes),
+		raw: '',
+	}
+}
+
 export const CANONICAL: Table<Row> = {
 	id: 'canonical',
 	name: label,
 	tags: (row) => [{ text: row.role }, { text: row.preset, tone: 'badge-primary' }],
-	columns: KINDS.map((kind) => ({
-		key: kind,
-		view: (row) => view(row, kind),
-		/** absent < clean < holds < failures, each by count: tones stay grouped and an absent file never hides among the ✓; holds map n into [½, 1), below any failure */
-		sort: (row) => {
-			const cell = row.cells[kind]
-			if (!cell) return -1
-			return isClean(cell) ? cell.notes.length / (cell.notes.length + 1) : cell.residue.length
-		},
-	})),
+	columns: [
+		...KINDS.map((kind) => ({
+			key: kind,
+			view: (row: Row) => view(row, row.cells[kind]),
+			sort: (row: Row) => rank(row.cells[kind]),
+		})),
+		{ key: 'flags', view: (row) => view(row, flagsOf(row)), sort: (row) => rank(flagsOf(row)) },
+	],
 }
 
 export const formatText = (rows: readonly Row[]) =>
