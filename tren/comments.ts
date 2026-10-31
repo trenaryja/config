@@ -22,8 +22,6 @@ const CODEISH =
 const CODETAIL = /[;{]$|\)\s*[;{]$|\s=\s|=>/
 const HISTORY =
 	/\badr[\s-]?\d|\.claude\/plans|\bper the (?:decision|discussion|plan|spec)\b|\bsee (?:the )?(?:decision|discussion|thread|ticket)\b|\bused to be\b|\bwe (?:agreed|changed|decided|moved|renamed)\b/i
-const SSOT =
-	/\bv?\d+\.\d+\.\d+\b|[€$£¥]\s?\d|\b\d+(?:\.\d+)?\s?(?:eur|gbp|usd)\b|\bline \d+\b|\b(?:per|see) [\w./-]+:\d+/i
 const COMMENT_START = /^(?:\/\/|#|\*|\/\*)/
 
 const IDENTIFIER_SPLIT = /[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])/
@@ -87,13 +85,6 @@ const RULES: Rule[] = [
 		scope: 'line',
 		blurb: 'TODO with no destination or trigger — can never go stale or be done.',
 		test: (text) => TODO.test(text) && !ANCHOR.test(text),
-	},
-	{
-		id: 'ssot-risk',
-		verdict: 'review',
-		scope: 'block',
-		blurb: 'Duplicates a fact owned elsewhere — a version, price, or line reference.',
-		test: (text) => SSOT.test(text),
 	},
 	{
 		id: 'restatement',
