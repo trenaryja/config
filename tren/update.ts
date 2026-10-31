@@ -159,7 +159,7 @@ export default defineCommand({
 		json: jsonFlag('[{ kind, path, dep, from, to, note }], one row per move, major waiting or hold'),
 	},
 	details: `Minors and patches by default; a major is listed until --latest takes it. Naming deps narrows either mode to them.
-Skips every dep doctor holds back — a peer range, engines or a described Renovate allowedVersions keeps it — and prints why.
+Skips every dep doctor holds back — engines or a described Renovate allowedVersions keeps it — and prints why.
 Repeats until a round moves nothing, so a hold that the round's own updates clear (react before react-dom) doesn't need a second run.
 Any other flag goes to each bun install; give a valued one as --flag=value, or its value reads as a dep.`,
 	run: async ({ args, values, positionals, root }) => {

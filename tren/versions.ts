@@ -3,11 +3,10 @@ import * as R from 'remeda'
 import { z } from 'zod'
 import { installedDeps } from './deps.ts'
 import type { Found } from './doctor.ts'
-import { depsOf, messageOf, readJson, readManifest, strings } from './repo.ts'
+import { depsOf, messageOf, readJson, readManifest } from './repo.ts'
 
 const latestSchema = z.object({
 	version: z.string(),
-	peerDependencies: strings.default({}),
 	deprecated: z.string().optional(),
 })
 type Latest = z.infer<typeof latestSchema>
@@ -41,13 +40,13 @@ const renovateSchema = z.object({
 		.default([]),
 })
 
-/** an `allowedVersions` hold lives while a peer range or engines backs it, or its `description` says why */
+/** an `allowedVersions` hold lives while engines backs it, or its `description` says why */
 const renovateRules = async (root: string) =>
 	[
 		renovateSchema.parse(await readJson(join(import.meta.dir, '../renovate/base.json'))),
 		renovateSchema.parse(await readJson(join(root, 'renovate.json'))),
 	].flatMap((config) => config.packageRules)
-/** each declared dep once: its spec, installed version, and the installed packages that peer on it */
+/** each declared dep once: its spec and installed version */
 const modelOf = async (root: string, manifest: string) => {
 	const pkg = await readManifest(join(root, manifest))
 	const specs = R.pickBy(depsOf(pkg), (range) => !range.startsWith('workspace:'))
@@ -55,36 +54,12 @@ const modelOf = async (root: string, manifest: string) => {
 	const deps = R.mapValues(specs, (spec, dep) => ({
 		spec,
 		current: installs[dep]?.version,
-		holders: R.entries(installs).flatMap(([holder, install]) => {
-			const range = install?.peerDependencies[dep]
-			return range === undefined ? [] : { holder, range }
-		}),
 	}))
 	return { pkg, deps }
 }
 
-/** installed versions that violate a peer range today */
-export const peerFindings = async (root: string, manifests: readonly string[]) =>
-	(
-		await Promise.all(
-			manifests.map(async (manifest) =>
-				R.entries((await modelOf(root, manifest)).deps).flatMap(([dep, { current, holders }]) =>
-					current === undefined
-						? []
-						: holders
-								.filter(({ range }) => !Bun.semver.satisfies(current, range))
-								.map(({ holder, range }) => ({
-									path: manifest,
-									message: `${dep} ${current} breaks ${holder}'s peer ${range}`,
-								})),
-				),
-			),
-		)
-	).flat()
-
 /** which deps can move to their newest, and what holds the rest */
 const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnType<typeof renovateRules>>) => {
-	type Candidate = { current: string; newest: Latest }
 	type Behind = Found & { dep: string; versions: { current: string; latest: string } }
 	const { pkg, deps } = await modelOf(root, manifest)
 	const checks = await Promise.all(
@@ -123,38 +98,11 @@ const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnTyp
 		matching(dep).filter(
 			(rule) => rule.allowedVersions !== undefined && !Bun.semver.satisfies(version, rule.allowedVersions),
 		)
-	/** peer ranges that stop `dep` at its newest, judging deps in `moving` at their newest too */
-	const peerHolds = (dep: string, { newest }: Candidate, moving: ReadonlySet<string>) => [
-		...(deps[dep]?.holders ?? []).flatMap(({ holder, range }) => {
-			const effective = moving.has(holder) ? candidates.get(holder)?.newest.peerDependencies[dep] : range
-			return effective === undefined || Bun.semver.satisfies(newest.version, effective)
-				? []
-				: `${holder} peers ${effective}`
-		}),
-		...R.entries(newest.peerDependencies).flatMap(([peer, range]) => {
-			const version = moving.has(peer) ? candidates.get(peer)?.newest.version : deps[peer]?.current
-			return version === undefined || Bun.semver.satisfies(version, range)
-				? []
-				: `${newest.version} peers ${peer} ${range}`
-		}),
-	]
-	/** lockstep peers (pglite + pglite-socket) each hold the other at its installed version, so what clears together moves together: the largest set none of whose peers break */
-	const settle = (moving: ReadonlySet<string>): ReadonlySet<string> => {
-		const next = new Set(
-			candidates
-				.entries()
-				.filter(([dep, candidate]) => moving.has(dep) && peerHolds(dep, candidate, moving).length === 0)
-				.map(([dep]) => dep),
-		)
-		return next.size === moving.size ? next : settle(next)
-	}
-	const moving = settle(
-		new Set(
-			candidates
-				.entries()
-				.filter(([dep, { newest }]) => !engineOf(dep, newest.version) && blockedBy(dep, newest.version).length === 0)
-				.map(([dep]) => dep),
-		),
+	const moving = new Set(
+		candidates
+			.entries()
+			.filter(([dep, { newest }]) => !engineOf(dep, newest.version) && blockedBy(dep, newest.version).length === 0)
+			.map(([dep]) => dep),
 	)
 	const behind = [...candidates].map(([dep, candidate]): Behind => {
 		const { current, newest } = candidate
@@ -162,7 +110,7 @@ const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnTyp
 		const found = { dep, path: manifest, versions: { current, latest: newest.version } }
 		if (moving.has(dep)) return { ...found, message }
 		const engine = engineOf(dep, newest.version)
-		const holders = [...(engine ? [engine] : []), ...peerHolds(dep, candidate, moving)]
+		const holders = engine ? [engine] : []
 		const blocking = blockedBy(dep, newest.version)
 		const reasons = [
 			...holders,
@@ -172,31 +120,24 @@ const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnTyp
 		if (undescribed.length > 0 && holders.length === 0)
 			return {
 				...found,
-				message: `${message}: renovate allows ${undescribed.join(', ')} with no peer range or engines behind it; give the rule a description saying why, or drop it`,
+				message: `${message}: renovate allows ${undescribed.join(', ')} with no engines behind it; give the rule a description saying why, or drop it`,
 			}
 		return reasons.length > 0
 			? { ...found, message: `${message}: ${reasons.join('; ')}`, reason: reasons.join('; '), hold: true }
 			: { ...found, message }
 	})
-	/** an exact spec holds while a peer range pins it or a described renovate rule names it; a behind pin is already a `behind` finding */
-	const pins = R.entries(deps).flatMap(([dep, { spec, current, holders }]): Found[] => {
-		const exact = /^=?(\d+)\.(\d+)\.(\d+)(-[\w.]+)?$/.exec(spec.replace(/^npm:.+@/, ''))
+	/** an exact spec holds while a described renovate rule names it; a behind pin is already a `behind` finding */
+	const pins = R.entries(deps).flatMap(([dep, { spec, current }]): Found[] => {
+		const exact = /^=?\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(spec.replace(/^npm:.+@/, ''))
 		if (!exact || !current || candidates.has(dep)) return []
-		const [, major, minor, patch, prerelease] = exact
-		const next = prerelease ? `${major}.${minor}.${patch}` : `${major}.${minor}.${Number(patch) + 1}`
-		const reasons = [
-			...holders
-				.filter(({ range }) => !Bun.semver.satisfies(next, range))
-				.map(({ holder, range }) => `${holder} peers ${range}`),
-			...matching(dep).flatMap((rule) => (rule.description ? `renovate: ${rule.description}` : [])),
-		]
+		const reasons = matching(dep).flatMap((rule) => (rule.description ? `renovate: ${rule.description}` : []))
 		const message = `${dep} is pinned to ${spec}`
 		return reasons.length > 0
 			? [{ path: manifest, message: `${message}: ${reasons.join('; ')}`, reason: reasons.join('; '), hold: true }]
 			: [
 					{
 						path: manifest,
-						message: `${message} with no peer range or described renovate rule behind it; use ^${current}, or give a rule a description saying why`,
+						message: `${message} with no described renovate rule behind it; use ^${current}, or give a rule a description saying why`,
 					},
 				]
 	})

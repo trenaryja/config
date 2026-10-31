@@ -26,7 +26,7 @@ import {
 import { defineCommand, jsonFlag, MISUSE } from './run.ts'
 import { scriptFindings } from './scripts.ts'
 import { vercelFindings } from './vercel.ts'
-import { behindFindings, peerFindings } from './versions.ts'
+import { behindFindings } from './versions.ts'
 
 /** `check` is a doctor check id or, for a fleet lint hit, the rule */
 export type Finding<Id extends string = string> = {
@@ -35,7 +35,7 @@ export type Finding<Id extends string = string> = {
 	line?: number
 	column?: number
 	message: string
-	/** reports but passes: a dep a peer range keeps behind latest, a comment to read */
+	/** reports but passes: a dep a described renovate rule keeps behind latest, a comment to read */
 	hold?: true
 	fix?: Fix
 	reason?: string
@@ -213,7 +213,6 @@ const REGISTRY = [
 	entry('env', 'none', 'package', eachManifest(envFindings)),
 	entry('eslint-config', 'none', 'eslint', eachManifest(eslintConfigFindings)),
 	entry('package', 'none', 'package', eachManifest(packageFindings)),
-	entry('peers', 'none', 'deps', async ({ root, manifests }) => peerFindings(root, manifests)),
 	entry('renovate', 'none', 'deps', async ({ root }) => {
 		const path = 'renovate.json'
 		if (JSON.stringify(await readJson(join(root, path))).includes(RENOVATE_PRESET)) return []
