@@ -17,13 +17,16 @@ const own = (specifier: string) => {
 
 export const manifest = () => readManifest('package.json')
 
+/** eslint's bin turns on node's compile cache, which keys entries by path and never evicts: every worktree added ~73 MB, with no measurable speedup on a 15 s lint; setting `NODE_COMPILE_CACHE` opts back in */
+const compileCache = process.env.NODE_COMPILE_CACHE ? {} : { NODE_DISABLE_COMPILE_CACHE: '1' }
+
 /** exit code of a command with stdio streamed through; `stdout: 2` sends its stdout to stderr, keeping ours for data; `env` reaches this child only */
 export const run = (
 	cmd: readonly string[],
 	cwd?: string,
 	stdout: 'inherit' | 2 = 'inherit',
 	env: Record<string, string> = {},
-) => spawn(cmd, { cwd, env: { ...process.env, ...env }, stdio: ['inherit', stdout, 'inherit'] }).exited
+) => spawn(cmd, { cwd, env: { ...compileCache, ...process.env, ...env }, stdio: ['inherit', stdout, 'inherit'] }).exited
 
 /** a workspace root leaves its members to their own chk, which turbo filters and caches per package */
 const memberDirs = async () => R.unique((await workspaceGlobs()).map((glob) => glob.replace(/\/.*/, '')))
