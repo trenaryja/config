@@ -167,21 +167,6 @@ const REGISTRY = [
 			.filter(({ text }) => text.includes('nextjs-agent-rules'))
 			.map(({ file }) => ({ path: file, message: "next dev's AGENTS.md is committed" })),
 	),
-	entry(
-		'babel',
-		'none',
-		'deps',
-		eachManifest((_ctx, manifest, pkg) =>
-			depsOf(pkg)['@babel/core']
-				? [
-						{
-							path: manifest,
-							message: "declares @babel/core, which config's react-hooks plugin already installs",
-						},
-					]
-				: [],
-		),
-	),
 	entry('comments', 'none', 'eslint', async ({ root }) =>
 		(await scan(root)).hits.map((hit) => ({
 			path: hit.file,

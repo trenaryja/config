@@ -15,8 +15,6 @@ import {
 	within,
 } from './repo.ts'
 
-const SHIPPED = new Set<string>(R.keys(self.dependencies))
-
 /** code and config only: kindle's epubs alone took 3.5s and name no package; a package.json naming one isn't usage */
 const SOURCE =
 	/(?:\.(?:[cm]?[jt]sx?|jsonc?|css|scss|html|vue|svelte|astro|ya?ml|toml|sh|mdx)|(?:^|\/)(?:Dockerfile|Makefile))$/
@@ -29,6 +27,23 @@ const installed = async (from: string, dep: string) => {
 	return path ? { ...(await readManifest(path)), directory: dirname(path) } : undefined
 }
 type Installed = NonNullable<Awaited<ReturnType<typeof installed>>>
+
+type Provided = { via: string; version?: string }
+
+/** each package config's install brings in: the direct dependency it comes through, and its version */
+const providedByConfig = async () => {
+	const provided = new Map<string, Provided>()
+	const visit = async (dep: string, from: string, via: string): Promise<void> => {
+		if (provided.has(dep)) return
+		provided.set(dep, { via })
+		const install = await installed(from, dep)
+		if (!install) return
+		provided.set(dep, { via, version: install.version })
+		await Promise.all(R.keys(install.dependencies).map((child) => visit(child, install.directory, via)))
+	}
+	await Promise.all(R.keys(self.dependencies).map((dep) => visit(dep, dirname(import.meta.dir), dep)))
+	return provided
+}
 
 export const installedDeps = async (directory: string, names: readonly string[]) =>
 	R.fromEntries(await Promise.all(names.map(async (name) => [name, await installed(directory, name)] as const)))
@@ -89,22 +104,34 @@ const extendedPresets = async (directory: string, text: string) =>
 			.map((path) => readText(path)),
 	)
 
+type PeerEdge = { dependent: string; range: string }
+
 type Context = {
 	directory: string
 	haystack: string
 	declared: ReadonlySet<string>
-	peers: ReadonlySet<string>
+	requiredPeerOf: Readonly<Record<string, readonly PeerEdge[]>>
 	optionalPeerOf: Readonly<Record<string, readonly string[]>>
 	installs: Readonly<Record<string, Installed | undefined>>
+	provided: ReadonlyMap<string, Provided>
 	/** bins the repo runs: drizzle-kit loads its driver (pg) from its bin, undeclared */
 	runBins: readonly string[]
 }
 
+const peerConfigSatisfies = (peerOf: readonly PeerEdge[], provided: Provided | undefined) => {
+	const version = provided?.version
+	if (!provided || !version || peerOf.some(({ range }) => !Bun.semver.satisfies(version, range))) return
+	return `is a peer of ${peerOf.map((edge) => edge.dependent).join(', ')} that @trenaryja/config already satisfies: ${version} through ${provided.via}`
+}
+
 const reason = async (dep: string, context: Context) => {
 	const imported = quoted(dep).test(context.haystack)
+	const provided = context.provided.get(dep)
 	// config's own bins run from its install, so only an import needs a repo's own declaration
-	if (SHIPPED.has(dep)) return imported ? undefined : 'ships with @trenaryja/config and nothing imports it'
-	if (imported || context.peers.has(dep)) return
+	if (provided?.via === dep) return imported ? undefined : 'ships with @trenaryja/config and nothing imports it'
+	if (imported) return
+	const peerOf = context.requiredPeerOf[dep]
+	if (peerOf) return peerConfigSatisfies(peerOf, provided)
 	const pkg = context.installs[dep]
 	if (!pkg) return `is not installed; run bun install in ${context.directory}`
 	if (dep.startsWith('@types/')) {
@@ -139,7 +166,12 @@ const buildOutput = async (packageDirectory: string, entries: readonly string[])
 		.flat()
 		.map((path) => Bun.file(path).text())
 
-const checkManifest = async (root: string, manifest: string, files: readonly { path: string; text: string }[]) => {
+const checkManifest = async (
+	root: string,
+	manifest: string,
+	files: readonly { path: string; text: string }[],
+	provided: ReadonlyMap<string, Provided>,
+) => {
 	const directory = dirname(manifest)
 	const packageDirectory = join(root, directory)
 	const raw = jsonObject.parse(await readJson(join(root, manifest)))
@@ -153,9 +185,10 @@ const checkManifest = async (root: string, manifest: string, files: readonly { p
 	const installs = await installedDeps(packageDirectory, declared)
 	const peerEdges = R.entries(installs).flatMap(([dependent, install]) =>
 		install
-			? R.keys(install.peerDependencies).map((peer) => ({
+			? R.entries(install.peerDependencies).map(([peer, range]) => ({
 					dependent,
 					peer,
+					range,
 					optional: Boolean(install.peerDependenciesMeta[peer]?.optional),
 				}))
 			: [],
@@ -178,7 +211,10 @@ const checkManifest = async (root: string, manifest: string, files: readonly { p
 		directory: packageDirectory,
 		haystack,
 		declared: new Set(declared),
-		peers: new Set(peerEdges.filter((edge) => !edge.optional).map((edge) => edge.peer)),
+		requiredPeerOf: R.groupBy(
+			peerEdges.filter((edge) => !edge.optional),
+			(edge) => edge.peer,
+		),
 		optionalPeerOf: R.mapValues(
 			R.groupBy(
 				peerEdges.filter((edge) => edge.optional),
@@ -187,6 +223,7 @@ const checkManifest = async (root: string, manifest: string, files: readonly { p
 			(edges) => edges.map((edge) => edge.dependent),
 		),
 		installs,
+		provided,
 		runBins: R.entries(installs).flatMap(([dep, install]) =>
 			install
 				? bins(dep, install)
@@ -213,5 +250,6 @@ export const unusedDeps = async ({ root, files: tracked, manifests }: Ctx) => {
 				text: await readText(join(root, path)),
 			})),
 	)
-	return (await Promise.all(manifests.map(async (manifest) => checkManifest(root, manifest, files)))).flat()
+	const provided = await providedByConfig()
+	return (await Promise.all(manifests.map(async (manifest) => checkManifest(root, manifest, files, provided)))).flat()
 }
