@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import * as R from 'remeda'
 import self from '../package.json' with { type: 'json' }
@@ -46,15 +46,18 @@ const typedPackage = (dep: string) => {
 	return name.includes('__') ? `@${name.replace('__', '/')}` : name
 }
 
-const RELATIVE_IMPORT = /(?:\bfrom|^import|\brequire\()\s*['"](\.[^'"]+)['"]/gm
+/** any quoted local path, not just import statements: plugin-react loads babel-plugin-react-compiler via `import.meta.resolve('#babelPreset')` */
+const LOCAL_PATH = /['"]((?:\.\.?\/|#)[^'"\s]+)['"]/g
 const PACKAGE_ROOT = /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+\//
 
-const resolveFile = (path: string) =>
-	[path, `${path}.js`, `${path}.mjs`, `${path}.cjs`, join(path, 'index.js')].find((candidate) =>
-		statSync(candidate, { throwIfNoEntry: false })?.isFile(),
-	)
+const resolved = (specifier: string, from: string) => {
+	try {
+		return [Bun.resolveSync(specifier, from)]
+	} catch {
+		return []
+	}
+}
 
-/** a lazy `import()` isn't followed */
 const loadedText = (starts: readonly string[]) => {
 	const seen = new Set(starts)
 	const queue = [...seen]
@@ -63,22 +66,14 @@ const loadedText = (starts: readonly string[]) => {
 		const text = readFileSync(file, 'utf8')
 		texts.push(text)
 		const root = PACKAGE_ROOT.exec(file)?.[0] ?? dirname(file)
-		for (const [, specifier = ''] of text.matchAll(RELATIVE_IMPORT)) {
-			const resolved = resolveFile(join(dirname(file), specifier))
-			if (!resolved?.startsWith(root) || seen.has(resolved)) continue
-			seen.add(resolved)
-			queue.push(resolved)
-		}
+		for (const [, specifier = ''] of text.matchAll(LOCAL_PATH))
+			for (const path of resolved(specifier, dirname(file))) {
+				if (!path.startsWith(root) || seen.has(path)) continue
+				seen.add(path)
+				queue.push(path)
+			}
 	}
 	return texts.join('\n')
-}
-
-const resolved = (specifier: string, from: string) => {
-	try {
-		return [Bun.resolveSync(specifier, from)]
-	} catch {
-		return []
-	}
 }
 
 const importedModules = (directory: string, haystack: string, dependent: string) =>
