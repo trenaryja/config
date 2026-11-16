@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { type ParseArgsOptionDescriptor, parseArgs } from 'node:util'
 import * as R from 'remeda'
 import { GENERATED_GLOBS } from '../eslint/generated-globs.js'
+import { ignoreFiles } from '../eslint/ignore-files.js'
 import { columnLines } from './columns.ts'
 import { findUp, git, gitRoot, messageOf, readManifest, spawn } from './repo.ts'
 
@@ -70,7 +71,16 @@ export const eslint = async (args: readonly string[], ...flags: readonly string[
 export const fmt = async (...flags: readonly string[]) => {
 	const skipped = [...(await memberDirs()), ...GENERATED_GLOBS.map((glob) => glob.replace(/\/$/, ''))]
 	/** bun fmt drops a negation that ends in `/` */
-	return ['bun', 'fmt', '--no-script', ...flags, '.', ...skipped.map((path) => `!${path}`)]
+	return [
+		'bun',
+		'fmt',
+		'--no-script',
+		/** bun fmt reads ignore files from its cwd only: in a workspace member it checked the files the repo root gitignores, and fix rewrote them (skills' private/config.json) */
+		...ignoreFiles(process.cwd(), ['.gitignore', '.prettierignore']).map(({ path }) => `--ignore-path=${path}`),
+		...flags,
+		'.',
+		...skipped.map((path) => `!${path}`),
+	]
 }
 
 type Option = ParseArgsOptionDescriptor & { about: string; value?: string }

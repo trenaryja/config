@@ -10,11 +10,12 @@ import unicorn from 'eslint-plugin-unicorn'
 import { includeIgnoreFile } from 'eslint/config'
 import globals from 'globals'
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 import ts from 'typescript'
 import tseslint from 'typescript-eslint'
 
 import { GENERATED_GLOBS } from './generated-globs.js'
+import { ignoreFiles } from './ignore-files.js'
 /** @import { Rules } from './index.js' */
 /** @import { Override } from './index.d.ts' */
 /** @template {string} Prefix @typedef {keyof Rules extends infer Id ? Id extends `${Prefix}${infer Name}` ? Name : never : never} Unprefixed */
@@ -22,18 +23,6 @@ import { GENERATED_GLOBS } from './generated-globs.js'
 
 /** JS too: base tsconfig sets allowJs and checkJs, so the project service types it and every typed rule runs */
 const SOURCE = ['**/*.?([cm])[jt]s?(x)']
-
-/**
- * a monorepo member linting itself reads its repo's .gitignore, not a missing `./.gitignore`
- * @param {string} directory
- * @returns {string | undefined}
- */
-const gitignoreFrom = (directory) => {
-	if (existsSync(join(directory, '.gitignore'))) return join(directory, '.gitignore')
-	return existsSync(join(directory, '.git')) || directory === dirname(directory)
-		? undefined
-		: gitignoreFrom(dirname(directory))
-}
 
 /** `jsx: react` needs `React` in scope; under react-jsx, JSX alone mustn't mark `import React` used */
 const jsxPragma = () => {
@@ -310,11 +299,14 @@ const isRecord = (value) => typeof value === 'object' && value !== null
 
 /** @template {string} [Plugin=never] @param {readonly Override<Plugin>[]} overrides */
 export const defineConfig = (...overrides) => {
-	const gitignore = gitignoreFrom(process.cwd())
 	/** @type {unknown} */
 	const manifest = existsSync('package.json') ? JSON.parse(readFileSync('package.json', 'utf8')) : {}
 	return [
-		...(gitignore ? [includeIgnoreFile(gitignore)] : []),
+		// a workspace member reads every ignore file git does, each pattern relative to its own file, not just the nearest .gitignore relative to the config
+		...ignoreFiles(process.cwd(), ['.gitignore']).map(({ path, base }) => ({
+			...includeIgnoreFile(path, path),
+			basePath: base,
+		})),
 		{
 			ignores: GENERATED_GLOBS,
 		},
