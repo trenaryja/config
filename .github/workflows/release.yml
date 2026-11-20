@@ -1,6 +1,10 @@
 name: Release
 
 on:
+  workflow_call:
+    inputs:
+      dry-run:
+        type: boolean
   workflow_dispatch: # re-run a publish by hand if a release-triggered run failed
     inputs:
       dry-run:
