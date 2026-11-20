@@ -97,4 +97,18 @@ Only if you publish: `bun add -d release-it @release-it/conventional-changelog`.
 { "release-it": { "extends": "@trenaryja/config/release-it" } }
 ```
 
-A release runs `bun run ci` first, then bumps, tags and opens a GitHub release. It never publishes: publish from CI.
+A release runs `bun run ci` first, then bumps, tags and opens a GitHub release, from `main` only. It never publishes: the GitHub release starts config's publish workflow through the repo's own `.github/workflows/release.yml`, the file its npm trusted publisher names:
+
+```yaml
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    uses: trenaryja/config/.github/workflows/release.yml@main
+```
+
+The release is out once `npm view <package> version` shows it.
