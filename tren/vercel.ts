@@ -100,6 +100,31 @@ const nodeFindings = async (root: string, directory: string, name: string, inspe
 	]
 }
 
+const RENOVATE_BRANCHES = 'renovate/**'
+const deploymentEnabled = z.object({
+	git: z.object({ deploymentEnabled: z.union([z.boolean(), z.record(z.string(), z.boolean())]) }),
+})
+
+/** CI is a Renovate branch's check; Vercel's build of one runs without Production's env, fails, and blocks the automerge */
+const gitFindings = async (root: string, directory: string, name: string) => {
+	const path = join(directory, 'vercel.json')
+	const enabled = deploymentEnabled.safeParse(await readJson(join(root, path))).data?.git.deploymentEnabled
+	if (enabled === false || (typeof enabled === 'object' && enabled[RENOVATE_BRANCHES] === false)) return []
+	return [
+		{
+			path,
+			message: `Vercel builds ${name}'s ${RENOVATE_BRANCHES} branches, and a failed build blocks Renovate's automerge: set git.deploymentEnabled["${RENOVATE_BRANCHES}"] to false`,
+			fix: editJson(root, path, (json) => {
+				const git = jsonObject.catch({}).parse(json.git)
+				json.git = {
+					...git,
+					deploymentEnabled: { ...jsonObject.catch({}).parse(git.deploymentEnabled), [RENOVATE_BRANCHES]: false },
+				}
+			}),
+		},
+	]
+}
+
 const found = new WeakMap<Ctx, ReturnType<typeof inspectProjects>>()
 
 export const vercelFindings = (ctx: Ctx) => {
@@ -128,7 +153,7 @@ const inspectProjects = async ({ root, files, manifests }: Ctx) => {
 			path: join(directory, '.vercel/project.json'),
 			message: 'names no Vercel project, so nothing can be checked: vercel link',
 		}))
-	if (projects.length === 0) return { env: broken, node: [] }
+	if (projects.length === 0) return { env: broken, node: [], git: [] }
 	const ownerOf = (file: string) =>
 		R.firstBy(
 			projects.filter(({ directory }) => within(directory, file)),
@@ -159,11 +184,16 @@ const inspectProjects = async ({ root, files, manifests }: Ctx) => {
 				),
 			)
 			const appRoot = /^Root Directory\s+(\S+)/m.exec(inspected)?.[1] ?? '.'
-			return { env: envs.flat(), node: await nodeFindings(root, join(directory, appRoot), name, inspected) }
+			const [node, git] = await Promise.all([
+				nodeFindings(root, join(directory, appRoot), name, inspected),
+				gitFindings(root, join(directory, appRoot), name),
+			])
+			return { env: envs.flat(), node, git }
 		}),
 	)
 	return {
 		env: [...broken, ...results.flatMap((result) => result.env)],
 		node: results.flatMap((result) => result.node),
+		git: results.flatMap((result) => result.git),
 	}
 }

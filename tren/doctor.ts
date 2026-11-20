@@ -233,6 +233,7 @@ const REGISTRY = [
 	entry('tsconfig', 'none', 'tsconfig', eachManifest(tsconfigFindings)),
 	entry('unused', 'none', 'deps', unusedDeps),
 	entry('vercel-env', 'vercel', 'package', async (ctx) => (await vercelFindings(ctx)).env),
+	entry('vercel-git', 'vercel', 'package', async (ctx) => (await vercelFindings(ctx)).git),
 	entry('vercel-node', 'vercel', 'package', async (ctx) => (await vercelFindings(ctx)).node),
 	entry('workflow', 'none', 'package', async (ctx) => {
 		const workflows = await sources(ctx, (file) => file.startsWith('.github/workflows/'))
