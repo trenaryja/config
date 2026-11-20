@@ -65,13 +65,13 @@ export const findPackageRepos = async () =>
 				trackedFiles(`${GIT}/${name}`).includes('package.json')),
 	)
 
-export const findConsumers = async () => {
+export const findConsumers = async (pkg = self.name, ownRepo = SELF) => {
 	const found = await eachRepo(
-		(await findRepos()).filter((name) => name !== SELF),
+		(await findRepos()).filter((name) => name !== ownRepo),
 		async (name) => {
 			const root = `${GIT}/${name}`
 			const uses = await Promise.all(
-				manifests(name).map(async (path) => (await readText(`${root}/${path}`)).includes(self.name)),
+				manifests(name).map(async (path) => (await readText(`${root}/${path}`)).includes(pkg)),
 			)
 			return uses.some(Boolean) ? name : null
 		},

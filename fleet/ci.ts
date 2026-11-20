@@ -1,8 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import * as R from 'remeda'
-import self from '../package.json' with { type: 'json' }
 import { messageOf, readManifest } from '../tren/repo.ts'
 import { defineCommand, jsonFlag, MISUSE } from '../tren/run.ts'
 import { eachRepo, findConsumers, GIT, manifests } from './discover.ts'
@@ -33,14 +32,12 @@ const steps = async (...commands: readonly (readonly [cwd: string, cmd: readonly
 const tail = (output: string) => output.trim().split('\n').slice(-6).join('\n')
 
 /** wherever the consumer declares this package: a workspace root and its members each get their own `bun add` */
-const declaring = async (worktree: string, repository: string) =>
+const declaring = async (worktree: string, repository: string, pkg: string) =>
 	R.pipe(
 		await Promise.all(
 			manifests(repository).map(async (path) => {
 				const manifest = await readManifest(join(worktree, path))
-				const field = [manifest.devDependencies, manifest.dependencies].findIndex((deps) =>
-					Object.hasOwn(deps, self.name),
-				)
+				const field = [manifest.devDependencies, manifest.dependencies].findIndex((deps) => Object.hasOwn(deps, pkg))
 				return { directory: join(worktree, path, '..'), dev: field === 0, declared: field !== -1 }
 			}),
 		),
@@ -55,20 +52,19 @@ const ciCommand = async (worktree: string) =>
 const MARK = { ok: '✓', hold: 'hold', fail: '✗', error: 'error' }
 
 /** red with the working copy is a regression only if the installed version passes: a repo red on both is a pre-existing hold */
-const check = async (repository: string, tarball: string) => {
+const check = async (repository: string, tarball: string, pkg: string) => {
 	const row = (status: keyof typeof MARK, output = '') => ({ repo: repository, status, tail: output })
 	const root = `${GIT}/${repository}`
 	const worktree = await mkdtemp(join(tmpdir(), 'fleet-ci-'))
 	try {
 		const added = await shell(root, ['git', 'worktree', 'add', '--detach', worktree, 'HEAD'])
 		if (added.code) return row('error', tail(added.output))
-		const targets = await declaring(worktree, repository)
-		if (targets.length === 0) return row('error', `no package.json declares ${self.name} as a dependency`)
+		const targets = await declaring(worktree, repository, pkg)
+		if (targets.length === 0) return row('error', `no package.json declares ${pkg} as a dependency`)
 		const ci = await ciCommand(worktree)
 		const red = await steps(
 			...targets.map(
-				({ directory, dev }) =>
-					[directory, ['bun', 'add', ...(dev ? ['-d'] : []), `${self.name}@file:${tarball}`]] as const,
+				({ directory, dev }) => [directory, ['bun', 'add', ...(dev ? ['-d'] : []), `${pkg}@file:${tarball}`]] as const,
 			),
 			[worktree, ci],
 		)
@@ -94,38 +90,35 @@ export const ci = defineCommand({
 	options: {
 		json: jsonFlag('one { repo, status, tail } per repo'),
 		jobs: { type: 'string', value: 'n', about: `repos at once (default ${JOBS})` },
+		package: { type: 'string', value: 'dir', about: 'directory of the package to pack (default config)' },
 	},
-	details: `Packs the working copy once, then per consumer: a detached worktree of HEAD (the checkout itself is never touched), the tarball installed wherever it is declared, then its ci script (or tren ci).\nRed with the tarball: red with the installed version too is a pre-existing hold; green there is a regression.\nA repo that cannot be tested is an error row and fails the run.`,
+	details: `Packs the package's working copy once, then per consumer: a detached worktree of HEAD (the checkout itself is never touched), the tarball installed wherever it is declared, then its ci script (or tren ci).\nRed with the tarball: red with the installed version too is a pre-existing hold; green there is a regression.\nA repo that cannot be tested is an error row and fails the run.`,
 	run: async ({ positionals, values }) => {
 		const jobs = Number(values.jobs ?? JOBS)
-		const consumers = await findConsumers()
+		const root = resolve(values.package ?? join(import.meta.dir, '..'))
+		const pkg = (await readManifest(join(root, 'package.json')).catch(R.doNothing()))?.name
+		const consumers = pkg ? await findConsumers(pkg, basename(root)) : []
 		const unknown = positionals.filter((name) => !consumers.includes(name))
-		const misuse =
-			!Number.isSafeInteger(jobs) || jobs < 1
+		const misuse = pkg
+			? !Number.isSafeInteger(jobs) || jobs < 1
 				? `--jobs ${values.jobs} is not a positive integer`
 				: unknown.length > 0
-					? `not a consumer: ${unknown.join(', ')}; valid: ${consumers.join(', ')}`
+					? `not a consumer of ${pkg}: ${unknown.join(', ')}; valid: ${consumers.join(', ')}`
 					: ''
-		if (misuse) {
+			: `--package ${values.package}: no package.json with a name there; pass the package's directory`
+		if (misuse || !pkg) {
 			console.error(`bun fleet ci: ${misuse}`)
 			return MISUSE
 		}
 		const scratch = await mkdtemp(join(tmpdir(), 'fleet-ci-pack-'))
 		try {
-			const tarball = join(scratch, 'config.tgz')
-			const packed = await shell(resolve(import.meta.dir, '..'), [
-				'bun',
-				'pm',
-				'pack',
-				'--quiet',
-				'--filename',
-				tarball,
-			])
+			const tarball = join(scratch, 'package.tgz')
+			const packed = await shell(root, ['bun', 'pm', 'pack', '--quiet', '--filename', tarball])
 			if (packed.code) throw new Error(`bun pm pack failed:\n${tail(packed.output)}`)
 			const rows = await eachRepo(
 				positionals.length > 0 ? positionals : consumers,
 				async (repository) => {
-					const row = await check(repository, tarball)
+					const row = await check(repository, tarball, pkg)
 					if (!values.json)
 						console.log(
 							`${MARK[row.status].padEnd(5)} ${row.repo}${row.tail ? `\n${row.tail.replaceAll(/^/gm, ' '.repeat(8))}` : ''}`,
