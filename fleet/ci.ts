@@ -38,7 +38,9 @@ const failureLines = (output: string) =>
 		output
 			.split('\n')
 			.map((line) => line.trim())
-			.filter((line) => /\berror\b|✖|\bFailed\b|\[warn\]/i.test(line)),
+			.filter((line) => /\berror\b|✖|\bFailed\b|\[warn\]/i.test(line))
+			/** a tally ("19 files", "265 problems") shrinks when a fix lands, so only a finding with a location keeps its numbers */
+			.map((line) => (/^\d+:\d+\s|\(\d+,\d+\)/.test(line) ? line : line.replaceAll(/\b\d+\b/g, 'N'))),
 	)
 
 /** wherever the consumer declares this package: a workspace root and its members each get their own `bun add` */
