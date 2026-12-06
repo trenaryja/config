@@ -112,3 +112,32 @@ jobs:
 ```
 
 The release is out once `npm view <package> version` shows it.
+
+## cli
+
+Define a command once in zod; `runCli` turns it into a CLI. `tren` and `bun fleet` run on it.
+
+```ts
+#!/usr/bin/env bun
+import { defineCommand, runCli } from '@trenaryja/config/cli'
+import { z } from 'zod'
+
+const add = defineCommand({
+	summary: 'add a photo to an album',
+	input: {
+		album: z.string().meta({ placeholder: 'id' }).describe('the album to add to'),
+		files: z.array(z.string()).meta({ positional: true, placeholder: 'file' }),
+		token: z.string().meta({ env: 'IMGBB_TOKEN' }),
+	},
+	choices: { album: async () => [{ value: 'abc123', label: 'Vacation' }] },
+	run: async ({ album, files }) => ({ album, added: files.length }),
+	text: ({ album, added }) => `${added} added to ${album}`,
+})
+
+await runCli('photos', { add })
+```
+
+- Each field is a flag (`--album`); `positional` takes bare words, `env` reads a variable, `placeholder` names the value in usage.
+- `--help` and `--json` come free; `--json` prints `run`'s data, anything else prints `text`.
+- A missing field is asked for on a terminal (`choices` lists the options) and refused otherwise, coding agents included.
+- Exits 0 ok, 1 when `failed(data)` says so or `run` throws, 2 on a `Refusal`: a bad flag, a missing field, or a `throw new Refusal(code, cause, repair)` of your own.
