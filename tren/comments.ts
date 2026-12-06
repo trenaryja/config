@@ -196,19 +196,24 @@ const commentsIn = (source: string, extension: string) => {
 
 const generated = GENERATED_GLOBS.map((pattern) => new Bun.Glob(pattern.endsWith('/') ? `${pattern}**` : pattern))
 
-/** minus `.gitattributes` lines like `vendor/** comment-audit=off` */
+/** minus what `.gitattributes` marks `comment-audit=off`, `linguist-vendored` or `linguist-generated` */
 const auditedIn = (root: string) => {
 	const files = trackedFiles(root).filter(
 		(file) => SCANNED.has(extensionOf(file)) && generated.every((glob) => !glob.match(file)),
 	)
-	const attributes = Bun.spawnSync(['git', 'check-attr', '-z', '--stdin', 'comment-audit'], {
-		cwd: root,
-		stdin: Buffer.from(files.join('\0')),
-	})
+	const attributes = Bun.spawnSync(
+		['git', 'check-attr', '-z', '--stdin', 'comment-audit', 'linguist-vendored', 'linguist-generated'],
+		{
+			cwd: root,
+			stdin: Buffer.from(files.join('\0')),
+		},
+	)
 	if (!attributes.success) return files
 	const off = new Set(
 		R.chunk(attributes.stdout.toString().split('\0'), 3)
-			.filter(([_file, _attribute, value]) => value === 'off')
+			.filter(([_file, attribute, value]) =>
+				attribute === 'comment-audit' ? value === 'off' : value === 'set' || value === 'true',
+			)
 			.map(([file]) => file),
 	)
 	return files.filter((file) => !off.has(file))

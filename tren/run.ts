@@ -1,10 +1,10 @@
 import { rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import * as R from 'remeda'
 import { z } from 'zod'
 import { type Context, Refusal } from '../cli/index.ts'
 import { GENERATED_GLOBS } from '../eslint/generated-globs.js'
-import { ignoreFiles } from '../eslint/ignore-files.js'
+import { ignoreFiles, unownedPaths } from '../eslint/ignore-files.js'
 import { findUp, git, gitRoot, readManifest, spawn } from './repo.ts'
 
 /** from tren's own install, not the repo root, so any linker works */
@@ -77,7 +77,11 @@ export const eslint = async (args: readonly string[], ...flags: readonly string[
 }
 
 export const fmt = async (...flags: readonly string[]) => {
-	const skipped = [...(await memberDirs()), ...GENERATED_GLOBS.map((glob) => glob.replace(/\/$/, ''))]
+	const { root, paths } = unownedPaths(process.cwd())
+	const unowned = paths
+		.map((path) => relative(process.cwd(), join(root, path)))
+		.filter((path) => !path.startsWith('..'))
+	const skipped = [...(await memberDirs()), ...[...GENERATED_GLOBS, ...unowned].map((glob) => glob.replace(/\/$/, ''))]
 	/** bun fmt drops a negation that ends in `/` */
 	return [
 		'bun',

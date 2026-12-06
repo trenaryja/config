@@ -15,7 +15,7 @@ import ts from 'typescript'
 import tseslint from 'typescript-eslint'
 
 import { GENERATED_GLOBS } from './generated-globs.js'
-import { ignoreFiles } from './ignore-files.js'
+import { ignoreFiles, unownedPaths } from './ignore-files.js'
 /** @import { Rules } from './index.js' */
 /** @import { Override } from './index.d.ts' */
 /** @template {string} Prefix @typedef {keyof Rules extends infer Id ? Id extends `${Prefix}${infer Name}` ? Name : never : never} Unprefixed */
@@ -301,6 +301,7 @@ const isRecord = (value) => typeof value === 'object' && value !== null
 export const defineConfig = (...overrides) => {
 	/** @type {unknown} */
 	const manifest = existsSync('package.json') ? JSON.parse(readFileSync('package.json', 'utf8')) : {}
+	const unowned = unownedPaths(process.cwd())
 	return [
 		// a workspace member reads every ignore file git does, each pattern relative to its own file, not just the nearest .gitignore relative to the config
 		...ignoreFiles(process.cwd(), ['.gitignore']).map(({ path, base }) => ({
@@ -310,6 +311,7 @@ export const defineConfig = (...overrides) => {
 		{
 			ignores: GENERATED_GLOBS,
 		},
+		{ basePath: unowned.root, ignores: unowned.paths },
 		// a disable is the escape hatch; one that suppresses nothing fails the lint so the count only falls
 		{ linterOptions: { reportUnusedDisableDirectives: 'error', reportUnusedInlineConfigs: 'error' } },
 		{ languageOptions: { globals: { ...globals.browser, ...globals.node } } },
