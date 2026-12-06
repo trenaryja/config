@@ -169,7 +169,7 @@ export const audit = async () => {
 
 export const isClean = (cell: Cell) => !cell?.residue.length
 
-export const label = (row: Row) => (row.dir === '.' ? row.repo : `${row.repo}/${row.dir}`)
+const label = (row: Row) => (row.dir === '.' ? row.repo : `${row.repo}/${row.dir}`)
 
 /** every hold in the fleet, for the dashboard's holds count */
 export const holdsDetail = (rows: readonly Row[]) => {

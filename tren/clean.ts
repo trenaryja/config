@@ -13,7 +13,7 @@ const OUTPUTS = ['.next', '.turbo', 'coverage', 'dist', 'target', 'next-env.d.ts
  * - git lists an ignored directory as one entry, so nothing inside `private/` is matched on its own
  * - `git clean -X` with `**` pathspecs deleted a whole ignored `private/` and `node_modules/` (git 2.54): never use it here
  */
-export const cleanable = (cwd: string, names: readonly string[]) => {
+const cleanable = (cwd: string, names: readonly string[]) => {
 	const globs = [...OUTPUTS, ...names].map((name) => new Bun.Glob(name))
 	return git(cwd, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory')
 		.split('\0')

@@ -32,8 +32,7 @@ export const run = (
 /** a workspace root leaves its members to their own chk, which turbo filters and caches per package */
 const memberDirs = async () => R.unique((await workspaceGlobs()).map((glob) => glob.replace(/\/.*/, '')))
 
-export const workspaceGlobs = async (directory = '.') =>
-	(await readManifest(join(directory, 'package.json'))).workspaces ?? []
+const workspaceGlobs = async (directory = '.') => (await readManifest(join(directory, 'package.json'))).workspaces ?? []
 
 /** keyed on the whole repo, since a per-file cache passes a file whose tsconfig or imported types changed; git's stat cache reads only changed files */
 const eslintCache = async () => {

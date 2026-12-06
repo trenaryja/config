@@ -263,7 +263,7 @@ export const kindOf = (check: string) => REGISTRY.find(({ id }) => id === check)
 const idsWhere = (test: (needs: Needs) => boolean) => REGISTRY.filter(({ needs }) => test(needs)).map(({ id }) => id)
 export const CHECKS = idsWhere(() => true)
 /** the remote checks wait for `--remote` so `chk` and CI need no login */
-export const LOCAL = idsWhere((needs) => needs !== 'vercel')
+const LOCAL = idsWhere((needs) => needs !== 'vercel')
 const OFFLINE = idsWhere((needs) => needs === 'none')
 const NETWORK = idsWhere((needs) => needs !== 'none')
 export const REMOTE = idsWhere((needs) => needs === 'vercel')
