@@ -133,7 +133,8 @@ const updatePass = async (
 			continue
 		}
 		await editJson(root, manifest, apply).run()
-		const code = await run(['bun', 'install', ...install], join(root, dirname(manifest)), 2)
+		const age = ignoreReleaseAge ? ['--minimum-release-age', '0'] : []
+		const code = await run(['bun', 'install', ...age, ...install], join(root, dirname(manifest)), 2)
 		if (code) throw new Error(`bun install in ${dirname(manifest)} exited ${code}; its output is above`)
 	}
 	return { findings, held, plans, applied, skipped }
@@ -153,7 +154,9 @@ export default defineCommand({
 		ignoreReleaseAge: z
 			.boolean()
 			.optional()
-			.describe("take releases younger than Renovate's minimumReleaseAge, e.g. a fix out today"),
+			.describe(
+				"take releases younger than Renovate's minimumReleaseAge, e.g. a fix out today; lifts bunfig's minimumReleaseAge for the install too",
+			),
 	},
 	description: `Minors and patches by default; a major is listed until --latest takes it. Naming deps narrows either mode to them.
 Moves only to releases at least Renovate's minimumReleaseAge old (the repo's renovate.json, else config's preset), as Renovate does.
