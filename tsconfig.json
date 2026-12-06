@@ -1,4 +1,4 @@
 {
 	"extends": "./tsconfig/base.json",
-	"exclude": ["fleet/page.ts"]
+	"exclude": ["fleet/page.ts"] // a browser page: fleet/tsconfig.json checks it with DOM globals, which base leaves out
 }
