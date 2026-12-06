@@ -10,18 +10,22 @@ const latestSchema = z.object({
 	deprecated: z.string().optional(),
 })
 type Latest = z.infer<typeof latestSchema>
-const registry = new Map<string, Promise<Latest | undefined>>()
 /** undefined for a package the registry doesn't know (private, git); rejects when the registry can't answer */
-const latest = (name: string) => {
-	const cached =
-		registry.get(name) ??
-		fetch(`https://registry.npmjs.org/${name}/latest`).then(async (response) => {
-			if (response.status === 404) return
-			if (!response.ok) throw new Error(`registry answered ${response.status}`)
-			return latestSchema.parse(await response.json())
-		})
-	registry.set(name, cached)
-	return cached
+const fetchLatest = async (name: string) => {
+	const response = await fetch(`https://registry.npmjs.org/${name}/latest`)
+	if (response.status === 404) return
+	if (!response.ok) throw new Error(`registry answered ${response.status}`)
+	return latestSchema.parse(await response.json())
+}
+
+/** Each name fetched once per call to `behindFindings`, however many manifests list it */
+const memo = <Value>(fetcher: (name: string) => Promise<Value>) => {
+	const fetched = new Map<string, Promise<Value>>()
+	return (name: string) => {
+		const pending = fetched.get(name) ?? fetcher(name)
+		fetched.set(name, pending)
+		return pending
+	}
 }
 
 /** the package a spec installs: `npm:real@^1` under an alias name */
@@ -109,7 +113,7 @@ const behindIn = async (
 	root: string,
 	manifest: string,
 	{ rules, age }: Awaited<ReturnType<typeof renovatePolicy>>,
-	packument: (name: string) => Promise<Packument>,
+	registry: { latest: (name: string) => Promise<Latest | undefined>; packument: (name: string) => Promise<Packument> },
 ) => {
 	/** `releases`: every version current could move to, oldest first, `latest` the last */
 	type Behind = Found & { dep: string; versions: { current: string; latest: string }; releases: string[] }
@@ -119,11 +123,11 @@ const behindIn = async (
 			if (!current) return { dep, problem: 'is not installed: run bun install' }
 			try {
 				const name = registryName(spec, dep)
-				const tagged = await latest(name)
+				const tagged = await registry.latest(name)
 				const deprecated = tagged?.deprecated
 				if (!tagged || Bun.semver.order(tagged.version, current) <= 0)
 					return { dep, deprecated, tagged: tagged?.version }
-				const releases = releasesAfter(await packument(name), current, age)
+				const releases = releasesAfter(await registry.packument(name), current, age)
 				const newest = releases.at(-1)
 				const candidate = newest ? { current, newest, releases } : undefined
 				return { dep, deprecated, tagged: tagged.version, candidate }
@@ -222,14 +226,9 @@ const behindIn = async (
  */
 export const behindFindings = async (root: string, manifests: readonly string[], { ignoreReleaseAge = false } = {}) => {
 	const policy = await renovatePolicy(root)
-	const packuments = new Map<string, Promise<Packument>>()
-	const packument = (name: string) => {
-		const fetched = packuments.get(name) ?? fetchPackument(name)
-		packuments.set(name, fetched)
-		return fetched
-	}
+	const registry = { latest: memo(fetchLatest), packument: memo(fetchPackument) }
 	const found = await Promise.all(
-		manifests.map((manifest) => behindIn(root, manifest, ignoreReleaseAge ? { ...policy, age: 0 } : policy, packument)),
+		manifests.map((manifest) => behindIn(root, manifest, ignoreReleaseAge ? { ...policy, age: 0 } : policy, registry)),
 	)
 	return {
 		behind: found.flatMap((result) => result.behind),
