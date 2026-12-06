@@ -340,6 +340,8 @@ export const defineConfig = (...overrides) => {
 				'import-x/resolver-next': [createTypeScriptImportResolver({ bun: true })],
 				// unset, no-cycle walks node_modules: 3x wedding-site's lint
 				'import-x/ignore': ['node_modules', String.raw`\.(scss|css|svg|json|mdx)$`],
+				// the editor hands extensions `vscode` at runtime; it is never a dependency, and resolving to @types/vscode makes no-extraneous-dependencies flag it
+				'import-x/core-modules': ['vscode'],
 			},
 			rules: { ...coreRules, ...importRules, ...regexpRules, ...jsxRules, ...unicornRules },
 		},
