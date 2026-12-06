@@ -68,6 +68,12 @@ const skipsRenovate = (text: string) => {
 	const branches = pushSchema.safeParse(Bun.YAML.parse(text)).data?.on.push.branches
 	return branches !== undefined && !branches.includes('renovate/**')
 }
+const triggers = (text: string) => {
+	const on = z
+		.object({ on: z.union([z.string(), z.array(z.string()), z.record(z.string(), z.unknown())]) })
+		.safeParse(Bun.YAML.parse(text)).data?.on
+	return typeof on === 'string' ? [on] : Array.isArray(on) ? on : R.keys(on ?? {})
+}
 const addRenovateBranch = (text: string) => text.replace(PUSH_MAIN, "$1, 'renovate/**']")
 const CI_USES = 'uses: trenaryja/config/.github/workflows/ci.yml@'
 const CI_RUN = 'run: bun run ci'
@@ -244,6 +250,14 @@ const REGISTRY = [
 			...(all.includes(CI_USES) || (all.includes('workflow_call:') && all.includes(CI_RUN))
 				? []
 				: [{ path: '.github/workflows', message: "no workflow calls trenaryja/config's ci.yml" }]),
+			/** a private repo can keep CI off its Actions minutes by running it on demand; visible, never silent */
+			...workflows
+				.filter(({ text }) => runsCi(text) && !triggers(text).includes('push'))
+				.map(({ file }) => ({
+					path: file,
+					message: 'CI runs only by hand, so nothing checks a push',
+					hold: true as const,
+				})),
 			// Renovate's branch automerge waits for checks, so a CI run on main alone leaves every update unmerged
 			...workflows
 				.filter(({ text }) => runsCi(text) && skipsRenovate(text))
