@@ -1,7 +1,6 @@
 import { dirname, join } from 'node:path'
 import { styleText } from 'node:util'
 import * as R from 'remeda'
-import { z } from 'zod'
 import { columns } from './columns.ts'
 import {
 	depsOf,
@@ -21,23 +20,6 @@ import { behindFindings } from './versions.ts'
 const breakingPart = (version: string) => {
 	const [major = '0', minor = '0'] = version.split('.', 2)
 	return major === '0' ? `0.${minor}` : major
-}
-
-const packumentSchema = z.object({ versions: z.record(z.string(), z.object({ deprecated: z.string().optional() })) })
-/** newest stable, non-deprecated version: within `current`'s breaking part unless `anyMajor` */
-const newest = async (dep: string, current: string, anyMajor: boolean) => {
-	const response = await fetch(`https://registry.npmjs.org/${dep}`, {
-		headers: { accept: 'application/vnd.npm.install-v1+json' },
-	})
-	if (!response.ok) return
-	return R.entries(packumentSchema.parse(await response.json()).versions)
-		.filter(
-			([version, meta]) =>
-				!version.includes('-') && !meta.deprecated && (anyMajor || breakingPart(version) === breakingPart(current)),
-		)
-		.map(([version]) => version)
-		.toSorted(Bun.semver.order)
-		.at(-1)
 }
 
 type Row = { kind: keyof typeof KINDS; path: string; dep: string; from: string; to: string; note?: string }
@@ -87,12 +69,17 @@ const PLAIN = /^([\^~]?)\d\S*$/
 const updatePass = async (
 	root: string,
 	positionals: readonly string[],
-	{ latest, dryRun, install }: { latest: boolean; dryRun: boolean; install: readonly string[] },
+	{
+		latest,
+		dryRun,
+		ignoreReleaseAge,
+		install,
+	}: { latest: boolean; dryRun: boolean; ignoreReleaseAge: boolean; install: readonly string[] },
 	done: Set<string>,
 ) => {
 	const named = (finding: { dep: string }) => positionals.length === 0 || positionals.includes(finding.dep)
 	const manifests = manifestsIn(trackedFiles(root))
-	const { behind: all, unknown } = await behindFindings(root, manifests)
+	const { behind: all, unknown } = await behindFindings(root, manifests, { ignoreReleaseAge })
 	if (unknown.some(named))
 		throw new Error(
 			`cannot tell what is outdated:\n${unknown
@@ -109,13 +96,14 @@ const updatePass = async (
 	const skipped = unrewritable.map((finding) =>
 		rowOf('skipped', finding, `spec "${specs[finding.path]?.[finding.dep]}" can't be rewritten`),
 	)
-	const plans = await Promise.all(
-		behind.map(async ({ dep, path, versions }) => {
-			const major = breakingPart(versions.latest) !== breakingPart(versions.current)
-			const to = latest || major ? await newest(dep, versions.current, latest) : versions.latest
-			return { dep, path, versions, skipsMajor: major && !latest, to }
-		}),
-	)
+	const plans = behind.map(({ dep, path, versions, releases }) => {
+		const major = breakingPart(versions.latest) !== breakingPart(versions.current)
+		const to =
+			latest || !major
+				? versions.latest
+				: releases.findLast((version) => breakingPart(version) === breakingPart(versions.current))
+		return { dep, path, versions, skipsMajor: major && !latest, to }
+	})
 	const applied: Row[] = []
 	const moves = plans.filter(
 		(plan) =>
@@ -156,9 +144,14 @@ export default defineCommand({
 	options: {
 		latest: { type: 'boolean', about: 'take majors too' },
 		'dry-run': { type: 'boolean', about: 'print the first round of moves without writing or installing' },
+		'ignore-release-age': {
+			type: 'boolean',
+			about: "take releases younger than Renovate's minimumReleaseAge, e.g. a fix out today",
+		},
 		json: jsonFlag('[{ kind, path, dep, from, to, note }], one row per move, major waiting or hold'),
 	},
 	details: `Minors and patches by default; a major is listed until --latest takes it. Naming deps narrows either mode to them.
+Moves only to releases at least Renovate's minimumReleaseAge old (the repo's renovate.json, else config's preset), as Renovate does.
 Skips every dep doctor holds back — engines or a described Renovate allowedVersions keeps it — and prints why.
 Repeats until a round moves nothing, so a hold that the round's own updates clear (react before react-dom) doesn't need a second run.
 Any other flag goes to each bun install; give a valued one as --flag=value, or its value reads as a dep.`,
@@ -167,6 +160,7 @@ Any other flag goes to each bun install; give a valued one as --flag=value, or i
 		const mode = {
 			latest: Boolean(values.latest),
 			dryRun: Boolean(values['dry-run']),
+			ignoreReleaseAge: Boolean(values['ignore-release-age']),
 			install: args.filter((arg) => arg.startsWith('-')),
 		}
 		const first = await updatePass(root, positionals, mode, done)

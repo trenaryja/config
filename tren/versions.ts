@@ -27,7 +27,44 @@ const latest = (name: string) => {
 /** the package a spec installs: `npm:real@^1` under an alias name */
 const registryName = (spec: string, dep: string) => /^npm:(.+?)(?:@[^@/]*)?$/.exec(spec)?.[1] ?? dep
 
+const packumentSchema = z.object({
+	'dist-tags': z.object({ latest: z.string() }),
+	versions: z.record(z.string(), z.object({ deprecated: z.string().optional() })),
+	time: z.record(z.string(), z.string()),
+})
+type Packument = z.infer<typeof packumentSchema>
+/** the full packument: the abbreviated one npm installs from carries no publish times */
+const fetchPackument = async (name: string) => {
+	const response = await fetch(`https://registry.npmjs.org/${name}`)
+	if (!response.ok) throw new Error(`registry answered ${response.status}`)
+	return packumentSchema.parse(await response.json())
+}
+/** stable, non-deprecated versions past `current`, at least `age` ms old and not past the latest tag, oldest first */
+const releasesAfter = ({ 'dist-tags': tags, versions, time }: Packument, current: string, age: number) => {
+	const cutoff = Date.now() - age
+	return R.entries(versions)
+		.filter(
+			([version, meta]) =>
+				!version.includes('-') &&
+				!meta.deprecated &&
+				Date.parse(time[version] ?? '') <= cutoff &&
+				Bun.semver.order(version, current) > 0 &&
+				Bun.semver.order(version, tags.latest) <= 0,
+		)
+		.map(([version]) => version)
+		.toSorted(Bun.semver.order)
+}
+
+const MS_PER = { minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000 }
+/** Renovate's minimumReleaseAge spelling, e.g. `3 days`, in ms */
+const parseAge = (age: string) => {
+	const [, count, unit] = /^(\d+)\s*(minute|hour|day|week)s?$/.exec(age.trim()) ?? []
+	if (!count) throw new Error(`minimumReleaseAge "${age}" isn't <n> minutes|hours|days|weeks`)
+	return Number(count) * MS_PER[z.enum(['minute', 'hour', 'day', 'week']).parse(unit)]
+}
+
 const renovateSchema = z.object({
+	minimumReleaseAge: z.string().nullable().optional(),
 	packageRules: z
 		.array(
 			z.object({
@@ -40,12 +77,17 @@ const renovateSchema = z.object({
 		.default([]),
 })
 
-/** an `allowedVersions` hold lives while engines backs it, or its `description` says why */
-const renovateRules = async (root: string) =>
-	[
-		renovateSchema.parse(await readJson(join(import.meta.dir, '../renovate/base.json'))),
-		renovateSchema.parse(await readJson(join(root, 'renovate.json'))),
-	].flatMap((config) => config.packageRules)
+const renovateConfig = async (path: string) => renovateSchema.parse(await readJson(path))
+
+/** an `allowedVersions` hold lives while engines backs it, or its `description` says why; the repo's minimumReleaseAge overrides the preset's, null turning it off */
+const renovatePolicy = async (root: string) => {
+	const [base, repo] = [
+		await renovateConfig(join(import.meta.dir, '../renovate/base.json')),
+		await renovateConfig(join(root, 'renovate.json')),
+	]
+	const age = repo.minimumReleaseAge === undefined ? base.minimumReleaseAge : repo.minimumReleaseAge
+	return { rules: [base, repo].flatMap((config) => config.packageRules), age: age ? parseAge(age) : 0 }
+}
 /** each declared dep once: its spec and installed version */
 const modelOf = async (root: string, manifest: string) => {
 	const pkg = await readManifest(join(root, manifest))
@@ -59,18 +101,27 @@ const modelOf = async (root: string, manifest: string) => {
 }
 
 /** which deps can move to their newest, and what holds the rest */
-const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnType<typeof renovateRules>>) => {
-	type Behind = Found & { dep: string; versions: { current: string; latest: string } }
+const behindIn = async (
+	root: string,
+	manifest: string,
+	{ rules, age }: Awaited<ReturnType<typeof renovatePolicy>>,
+	packument: (name: string) => Promise<Packument>,
+) => {
+	/** `releases`: every version current could move to, oldest first, `latest` the last */
+	type Behind = Found & { dep: string; versions: { current: string; latest: string }; releases: string[] }
 	const { pkg, deps } = await modelOf(root, manifest)
 	const checks = await Promise.all(
 		R.entries(deps).map(async ([dep, { spec, current }]) => {
 			if (!current) return { dep, problem: 'is not installed: run bun install' }
 			try {
-				const newest = await latest(registryName(spec, dep))
-				const deprecated = newest?.deprecated
-				return newest && Bun.semver.order(newest.version, current) > 0
-					? { dep, deprecated, candidate: { current, newest } }
-					: { dep, deprecated }
+				const name = registryName(spec, dep)
+				const tagged = await latest(name)
+				const deprecated = tagged?.deprecated
+				if (!tagged || Bun.semver.order(tagged.version, current) <= 0) return { dep, deprecated }
+				const releases = releasesAfter(await packument(name), current, age)
+				const newest = releases.at(-1)
+				const candidate = newest ? { current, newest, releases } : undefined
+				return { dep, deprecated, candidate }
 			} catch (error) {
 				return { dep, problem: `registry unreachable: ${messageOf(error)}` }
 			}
@@ -101,17 +152,17 @@ const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnTyp
 	const moving = new Set(
 		candidates
 			.entries()
-			.filter(([dep, { newest }]) => !engineOf(dep, newest.version) && blockedBy(dep, newest.version).length === 0)
+			.filter(([dep, { newest }]) => !engineOf(dep, newest) && blockedBy(dep, newest).length === 0)
 			.map(([dep]) => dep),
 	)
 	const behind = [...candidates].map(([dep, candidate]): Behind => {
-		const { current, newest } = candidate
-		const message = `${dep} ${current} is behind ${newest.version}`
-		const found = { dep, path: manifest, versions: { current, latest: newest.version } }
+		const { current, newest, releases } = candidate
+		const message = `${dep} ${current} is behind ${newest}`
+		const found = { dep, path: manifest, versions: { current, latest: newest }, releases }
 		if (moving.has(dep)) return { ...found, message }
-		const engine = engineOf(dep, newest.version)
+		const engine = engineOf(dep, newest)
 		const holders = engine ? [engine] : []
-		const blocking = blockedBy(dep, newest.version)
+		const blocking = blockedBy(dep, newest)
 		const reasons = [
 			...holders,
 			...blocking.filter((rule) => rule.description).map((rule) => `renovate: ${rule.description}`),
@@ -126,6 +177,7 @@ const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnTyp
 			? { ...found, message: `${message}: ${reasons.join('; ')}`, reason: reasons.join('; '), hold: true }
 			: { ...found, message }
 	})
+	/** an exact spec holds while a described renovate rule names it; a behind pin is already a `behind` finding */
 	/** an exact spec holds while a described renovate rule names it; a behind pin is already a `behind` finding */
 	const pins = R.entries(deps).flatMap(([dep, { spec, current }]): Found[] => {
 		const exact = /^=?\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(spec.replace(/^npm:.+@/, ''))
@@ -144,10 +196,21 @@ const behindIn = async (root: string, manifest: string, rules: Awaited<ReturnTyp
 	return { behind, unknown, pins, deprecated }
 }
 
-/** `unknown` = deps the check cannot judge (not installed, registry down); callers fail on them */
-export const behindFindings = async (root: string, manifests: readonly string[]) => {
-	const rules = await renovateRules(root)
-	const found = await Promise.all(manifests.map((manifest) => behindIn(root, manifest, rules)))
+/**
+ * - `unknown` = deps the check cannot judge (not installed, registry down); callers fail on them
+ * - a release younger than Renovate's minimumReleaseAge isn't one to move to; `ignoreReleaseAge` counts it anyway
+ */
+export const behindFindings = async (root: string, manifests: readonly string[], { ignoreReleaseAge = false } = {}) => {
+	const policy = await renovatePolicy(root)
+	const packuments = new Map<string, Promise<Packument>>()
+	const packument = (name: string) => {
+		const fetched = packuments.get(name) ?? fetchPackument(name)
+		packuments.set(name, fetched)
+		return fetched
+	}
+	const found = await Promise.all(
+		manifests.map((manifest) => behindIn(root, manifest, ignoreReleaseAge ? { ...policy, age: 0 } : policy, packument)),
+	)
 	return {
 		behind: found.flatMap((result) => result.behind),
 		unknown: found.flatMap((result) => result.unknown),
