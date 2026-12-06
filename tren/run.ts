@@ -34,21 +34,32 @@ const memberDirs = async () => R.unique((await workspaceGlobs()).map((glob) => g
 
 const workspaceGlobs = async (directory = '.') => (await readManifest(join(directory, 'package.json'))).workspaces ?? []
 
-/** keyed on the whole repo, since a per-file cache passes a file whose tsconfig or imported types changed; git's stat cache reads only changed files */
+/** per-file, so one edit re-lints one file; a lint error that a type change plants in an untouched file surfaces in CI, which never caches */
 const eslintCache = async () => {
 	const root = gitRoot(process.cwd())
-	const untracked = git(root, 'ls-files', '-z', '--others', '--exclude-standard').split('\0').filter(Boolean)
+	/** eslint's own key covers its config, not plugin versions or tsconfig, so those name the cache */
+	const keyFiles = git(
+		root,
+		'ls-files',
+		'-z',
+		'--cached',
+		'--others',
+		'--exclude-standard',
+		'--',
+		'bun.lock',
+		':(glob)**/tsconfig*.json',
+	)
+		.split('\0')
+		.filter(Boolean)
 	const hasher = new Bun.CryptoHasher('sha1')
-	hasher.update(git(root, 'ls-files', '--stage'))
-	hasher.update(git(root, 'diff', '--binary'))
 	for (const [path, bytes] of await Promise.all(
-		untracked.map(async (file) => [file, await Bun.file(join(root, file)).bytes()] as const),
+		keyFiles.map(async (file) => [file, await Bun.file(join(root, file)).bytes()] as const),
 	))
 		hasher.update(`${path}\0`).update(bytes)
 	const dir = join(dirname(findUp(process.cwd(), 'package.json') ?? 'package.json'), 'node_modules/.cache/eslint')
 	const location = join(dir, hasher.digest('hex'))
 	if (!(await Bun.file(location).exists())) await rm(dir, { recursive: true, force: true })
-	return ['--cache', '--cache-location', location]
+	return ['--cache', '--cache-strategy', 'content', '--cache-location', location]
 }
 
 export const eslint = async (args: readonly string[], ...flags: readonly string[]) => {
