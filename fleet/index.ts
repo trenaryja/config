@@ -1,5 +1,5 @@
+import { defineCommand, runCli } from '../cli/index.ts'
 import { messageOf } from '../tren/repo.ts'
-import { type Command, dispatch, MISUSE } from '../tren/run.ts'
 import { audit, formatText } from './audit.ts'
 import { ci } from './ci.ts'
 import { doctor } from './doctor.ts'
@@ -41,41 +41,27 @@ const fromOwnPage = (request: Request) => {
 	return origin !== null && URL.parse(origin)?.host === host
 }
 
-const print = (text: string) => {
-	console.log(text)
-	return 0
-}
-
-const COMMANDS = {
-	audit: {
-		about: 'every package against the canonical pattern (the default)',
-		run: async () => print(formatText(await audit())),
-	},
-	git: {
-		about: 'every repo under ~/Git: unpushed work, stale clones, unlinked branches',
-		run: async () => print(formatGit(await gitAudit())),
-	},
-	doctor: {
-		about: "tren doctor's findings for the named repos, or every consumer",
-		args: '[repo|check…]',
-		run: doctor,
-	},
-	ci: {
-		about: "pre-release gate: every consumer's ci against the packed working copy, regressions vs pre-existing reds",
-		args: '[repo…]',
-		run: ci,
-	},
-	lint: {
-		about: 'lint the fleet with the working config: `bun fleet lint` lists the commands',
-		args: '<command>',
-		run: lint,
-	},
-	'--json': {
-		about: 'both tables as JSON',
-		run: async () => print(JSON.stringify({ audit: await audit(), git: await gitAudit() }, null, 2)),
-	},
-	'--serve': {
-		about: 'the dashboard, on a random localhost port; every load re-audits',
+await runCli('bun fleet', {
+	audit: defineCommand({
+		summary: 'every package against the canonical pattern',
+		returns: 'the audit table',
+		input: {},
+		run: audit,
+		text: formatText,
+	}),
+	git: defineCommand({
+		summary: 'every repo under ~/Git: unpushed work, stale clones, unlinked branches',
+		returns: 'the git table',
+		input: {},
+		run: gitAudit,
+		text: formatGit,
+	}),
+	doctor,
+	ci,
+	lint,
+	serve: defineCommand({
+		summary: 'the dashboard, on a random localhost port; every load re-audits',
+		input: {},
 		run: () => {
 			const server = Bun.serve({
 				hostname: '127.0.0.1',
@@ -98,15 +84,7 @@ const COMMANDS = {
 					},
 				},
 			})
-			return print(`fleet audit re-runs on every load: ${server.url.href}`)
+			return `fleet audit re-runs on every load: ${server.url.href}`
 		},
-	},
-} satisfies Record<string, Command>
-
-const argv = Bun.argv.slice(2)
-process.exitCode = await dispatch(
-	'bun fleet',
-	COMMANDS,
-	argv.length ? argv : ['audit'],
-	`exit codes: 0 ok · 1 a check failed · ${MISUSE} misuse (unknown command or flag)`,
-)
+	}),
+})

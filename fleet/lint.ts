@@ -3,10 +3,10 @@ import { rename } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import * as R from 'remeda'
 import { z } from 'zod'
+import { defineCommand } from '../cli/index.ts'
 import { type Finding, location } from '../tren/doctor.ts'
 import { ESLINT_FILES } from '../tren/presets.ts'
 import { CODE, findUp, git, trackedFiles } from '../tren/repo.ts'
-import { type Command, dispatch, MISUSE } from '../tren/run.ts'
 import type { Cell } from './audit.ts'
 import { envNumber, findConsumers, GIT } from './discover.ts'
 import { redundant } from './redundant.ts'
@@ -187,7 +187,7 @@ export const scan = async (repos: readonly string[] = [], onProgress?: (done: nu
 			baseline: await lintRepository(repository, false, '--report-unused-disable-directives'),
 			working: await lintRepository(repository, true, '--report-unused-disable-directives'),
 		}
-		console.log(`  ${repository}: ${result.working.length} live`)
+		console.error(`  ${repository}: ${result.working.length} live`)
 		out.push(result)
 		onProgress?.(out.length, targets.length)
 	}
@@ -196,8 +196,7 @@ export const scan = async (repos: readonly string[] = [], onProgress?: (done: nu
 	const temp = `${CACHE}.${process.pid}.tmp`
 	await Bun.write(temp, JSON.stringify([...kept, ...out], null, 2))
 	await rename(temp, CACHE)
-	console.log(`\nCached to ${CACHE}`)
-	return 0
+	return { cache: CACHE, live: out.map(({ repo, working }) => ({ repo, hits: working.length })) }
 }
 
 /** a fresh handle each time: a handle made at import would keep serving the mtime it first read */
@@ -290,52 +289,67 @@ const report = async () => {
 	const baseline = tagged(data, 'baseline')
 	const after = tagged(data, 'working')
 	const [beforeKeys, afterKeys] = [new Set(baseline.map(key)), new Set(after.map(key))]
-	const added = after.filter((hit) => hit.check !== DIRECTIVE && !beforeKeys.has(key(hit)))
-	const removed = baseline.filter((hit) => hit.check !== DIRECTIVE && !afterKeys.has(key(hit)))
-	const unused = baseline.filter((hit) => hit.message.includes('Unused eslint-disable'))
 	const live = after.filter((hit) => hit.check !== DIRECTIVE)
-
-	console.log(`## New errors the working config introduces — ${added.length}\n`)
-	for (const hit of added) console.log(`  ${hit.repo}/${location(hit)}  ${hit.check}\n      ${hit.message}`)
-
-	console.log(`\n## Errors the working config silences — ${removed.length}\n`)
-	for (const hit of removed) console.log(`  ${hit.repo}/${location(hit)}  ${hit.check}`)
-
-	console.log(`\n## Now-redundant disables — ${unused.length}\n`)
-	for (const hit of unused) console.log(`  ${hit.repo}/${location(hit)}  ${hit.message}`)
-
-	console.log(`\n## Working-config hits by rule, disables ignored — ${live.length} total\n`)
-	const byRule = R.pipe(
-		live,
-		R.groupBy((hit) => hit.check),
-		R.entries(),
-		R.sortBy([([, hits]) => hits.length, 'desc']),
-	)
-	for (const [rule, hits] of byRule)
-		console.log(`  ${String(hits.length).padStart(3)}  ${rule}  (${R.unique(hits.map((hit) => hit.repo)).join(', ')})`)
-	return 0
-}
-
-const rule = async ([ruleId]: readonly string[]) => {
-	if (!ruleId) {
-		console.error('bun fleet lint rule: needs a <ruleId>')
-		return MISUSE
+	return {
+		added: after.filter((hit) => hit.check !== DIRECTIVE && !beforeKeys.has(key(hit))),
+		removed: baseline.filter((hit) => hit.check !== DIRECTIVE && !afterKeys.has(key(hit))),
+		unused: baseline.filter((hit) => hit.message.includes('Unused eslint-disable')),
+		byRule: R.pipe(
+			live,
+			R.groupBy((hit) => hit.check),
+			R.entries(),
+			R.sortBy([([, hits]) => hits.length, 'desc']),
+			R.map(([rule, hits]) => ({ rule, hits: hits.length, repos: R.unique(hits.map((hit) => hit.repo)) })),
+		),
+		live: live.length,
 	}
-	const hits = tagged(await freshScans(), 'working').filter((hit) => hit.check === ruleId)
-	console.log(`## ${ruleId} — ${hits.length} violations with every inline disable ignored\n`)
-	for (const hit of hits) console.log(`  ${hit.repo}/${location(hit)}\n      ${hit.message}`)
-	return 0
 }
 
-const LINT = {
-	scan: {
-		about: 'lint the named consumers, or every one, with the installed and the working config, and cache the hits',
-		args: '[repo…]',
-		run: (repos) => scan(repos),
-	},
-	report: { about: 'what the working config adds, silences and leaves, from the cache', run: report },
-	rule: { about: 'every hit of one rule with inline disables ignored, from the cache', args: '<ruleId>', run: rule },
-	redundant: { about: 'config entries that resolve the same without them', run: redundant },
-} satisfies Record<string, Command>
+const reportText = ({ added, removed, unused, byRule, live }: Awaited<ReturnType<typeof report>>) =>
+	[
+		`## New errors the working config introduces — ${added.length}\n`,
+		...added.map((hit) => `  ${hit.repo}/${location(hit)}  ${hit.check}\n      ${hit.message}`),
+		`\n## Errors the working config silences — ${removed.length}\n`,
+		...removed.map((hit) => `  ${hit.repo}/${location(hit)}  ${hit.check}`),
+		`\n## Now-redundant disables — ${unused.length}\n`,
+		...unused.map((hit) => `  ${hit.repo}/${location(hit)}  ${hit.message}`),
+		`\n## Working-config hits by rule, disables ignored — ${live} total\n`,
+		...byRule.map(({ rule, hits, repos }) => `  ${String(hits).padStart(3)}  ${rule}  (${repos.join(', ')})`),
+	].join('\n')
 
-export const lint = (args: readonly string[]) => dispatch('bun fleet lint', LINT, args)
+export const lint = {
+	scan: defineCommand({
+		summary: 'lint the named consumers, or every one, with the installed and the working config, and cache the hits',
+		returns: '{ cache, live: [{ repo, hits }] }',
+		input: { repos: z.array(z.string()).default([]).meta({ positional: true, placeholder: 'repo' }) },
+		run: ({ repos }) => scan(repos),
+		text: ({ cache: path, live }) =>
+			[...live.map(({ repo, hits }) => `  ${repo}: ${hits} live`), `\nCached to ${path}`].join('\n'),
+	}),
+	report: defineCommand({
+		summary: 'what the working config adds, silences and leaves, from the cache',
+		returns: '{ added, removed, unused, byRule, live }',
+		input: {},
+		run: report,
+		text: reportText,
+	}),
+	rule: defineCommand({
+		summary: 'every hit of one rule with inline disables ignored, from the cache',
+		returns: 'the hits',
+		input: { ruleId: z.string().meta({ positional: true }) },
+		run: async ({ ruleId }) => tagged(await freshScans(), 'working').filter((hit) => hit.check === ruleId),
+		text: (hits, { ruleId }) =>
+			[
+				`## ${ruleId} — ${hits.length} violations with every inline disable ignored\n`,
+				...hits.map((hit) => `  ${hit.repo}/${location(hit)}\n      ${hit.message}`),
+			].join('\n'),
+	}),
+	redundant: defineCommand({
+		summary: 'config entries that resolve the same without them',
+		returns: 'one line per finding',
+		input: {},
+		run: redundant,
+		text: (findings) => findings.join('\n'),
+		failed: (findings) => findings.length > 0,
+	}),
+}

@@ -1,37 +1,34 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as R from 'remeda'
+import { z } from 'zod'
+import { defineCommand } from '../cli/index.ts'
 import {
 	CHECKS,
 	DETAILS,
 	diagnose,
 	failing,
 	format,
-	SELECT_OPTIONS,
+	SELECT_INPUT,
 	selectChecks,
 	shown,
 	toJson,
 } from '../tren/doctor.ts'
 import { messageOf } from '../tren/repo.ts'
-import { defineCommand, jsonFlag, MISUSE } from '../tren/run.ts'
 import { eachRepo, findConsumers, GIT } from './discover.ts'
 
 /** one repo that cannot be read is reported and fails the run, but never hides the others */
 export const doctor = defineCommand({
-	bin: 'bun fleet',
-	positionals: '[<repo|check>...]',
-	options: {
-		...SELECT_OPTIONS,
-		json: jsonFlag('one { root, findings } per repo, the shape tren doctor --json prints,'),
+	summary: "tren doctor's findings for the named repos, or every consumer",
+	returns: '[{ root, findings, failing }], one per repo, as tren doctor --json prints it, failing when unreadable',
+	input: {
+		names: z.array(z.string()).default([]).meta({ positional: true, placeholder: 'repo|check' }),
+		...SELECT_INPUT,
 	},
-	details: `A name that is a check selects it; any other names a repo under ${GIT}.\n\n${DETAILS}`,
-	run: async ({ positionals, values }) => {
-		const [named, repositories] = R.partition(positionals, (name) => R.isIncludedIn(name, CHECKS))
-		const { checks, misuse } = selectChecks(named, values)
-		if (misuse) {
-			console.error(`bun fleet doctor: ${misuse}`)
-			return MISUSE
-		}
+	description: `A name that is a check selects it; any other names a repo under ${GIT}.\n\n${DETAILS}`,
+	run: async ({ names, ...values }) => {
+		const [named, repositories] = R.partition(names, (name) => R.isIncludedIn(name, CHECKS))
+		const checks = selectChecks(named, values)
 		const results = await eachRepo(
 			repositories.length > 0 ? repositories : await findConsumers(),
 			async (repository) => {
@@ -46,19 +43,16 @@ export const doctor = defineCommand({
 				}
 			},
 		)
-		const printed = results.map((result) => ({ ...result, findings: shown(result.findings, values.holds) }))
-		if (values.json)
-			console.log(
-				JSON.stringify(
-					printed.map(({ root, findings }) => ({ root, findings: findings.map(toJson) })),
-					null,
-					'\t',
-				),
-			)
-		else
-			for (const { root, findings } of printed)
-				if (findings.length > 0)
-					console.log([`\n${root}`, ...findings.map((finding) => `  ${format(finding)}`)].join('\n'))
-		return results.some((result) => result.unreadable || failing(result.findings)) ? 1 : 0
+		return results.map(({ root, findings, unreadable }) => ({
+			root,
+			findings: shown(findings, values.holds).map(toJson),
+			failing: unreadable || failing(findings),
+		}))
 	},
+	text: (results) =>
+		results
+			.filter(({ findings }) => findings.length > 0)
+			.map(({ root, findings }) => [`\n${root}`, ...findings.map((finding) => `  ${format(finding)}`)].join('\n'))
+			.join('\n'),
+	failed: (results) => results.some((result) => result.failing),
 })

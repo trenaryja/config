@@ -67,6 +67,5 @@ export const redundant = async () => {
 				findings.push(`${ruleId}: options are the rule's defaults`)
 		}
 	}
-	for (const finding of findings) console.log(finding)
-	return findings.length > 0 ? 1 : 0
+	return findings
 }

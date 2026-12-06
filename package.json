@@ -33,7 +33,7 @@
 	"scripts": {
 		"chk": "bun tren/index.ts chk && bun fleet lint redundant",
 		"ci": "bun tren/index.ts ci",
-		"dev": "bun fleet --serve",
+		"dev": "bun fleet serve",
 		"fix": "bun eslint/typegen.ts && bun tren/index.ts fix",
 		"prepare": "bun eslint/typegen.ts",
 		"release": "GITHUB_TOKEN=$(gh auth token) release-it"

@@ -2,8 +2,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import * as R from 'remeda'
+import { z } from 'zod'
+import { defineCommand, Refusal } from '../cli/index.ts'
 import { messageOf, readManifest } from '../tren/repo.ts'
-import { defineCommand, jsonFlag, MISUSE } from '../tren/run.ts'
 import { eachRepo, findConsumers, GIT, manifests } from './discover.ts'
 
 /** measured 2026-10-30, 24 consumers on 10 cores/16 GB: 2 at once 6:50, 4 at once 6:56 with load 40 and free memory near zero; each ci already fans out (turbo, tsc, next) */
@@ -85,59 +86,61 @@ const check = async (repository: string, tarball: string, pkg: string) => {
 
 /** the pre-release gate: every consumer's ci against the package as it would publish, vs the version it has installed */
 export const ci = defineCommand({
-	bin: 'bun fleet',
-	positionals: '[<repo>...]',
-	options: {
-		json: jsonFlag('one { repo, status, tail } per repo'),
-		jobs: { type: 'string', value: 'n', about: `repos at once (default ${JOBS})` },
-		package: { type: 'string', value: 'dir', about: 'directory of the package to pack (default config)' },
+	summary: "pre-release gate: every consumer's ci against the packed working copy, regressions vs pre-existing reds",
+	returns: '[{ repo, status, tail }], one per repo',
+	input: {
+		repos: z.array(z.string()).default([]).meta({ positional: true, placeholder: 'repo' }),
+		jobs: z.number().int().min(1).default(JOBS).meta({ placeholder: 'n' }).describe('repos at once'),
+		package: z
+			.string()
+			.optional()
+			.meta({ placeholder: 'dir' })
+			.describe('directory of the package to pack (default config)'),
 	},
-	details: `Packs the package's working copy once, then per consumer: a detached worktree of HEAD (the checkout itself is never touched), the tarball installed wherever it is declared, then its ci script (or tren ci).\nRed with the tarball: red with the installed version too is a pre-existing hold; green there is a regression.\nA repo that cannot be tested is an error row and fails the run.`,
-	run: async ({ positionals, values }) => {
-		const jobs = Number(values.jobs ?? JOBS)
-		const root = resolve(values.package ?? join(import.meta.dir, '..'))
+	description: `Packs the package's working copy once, then per consumer: a detached worktree of HEAD (the checkout itself is never touched), the tarball installed wherever it is declared, then its ci script (or tren ci).\nRed with the tarball: red with the installed version too is a pre-existing hold; green there is a regression.\nA repo that cannot be tested is an error row and fails the run.`,
+	run: async ({ repos, jobs, package: directory }) => {
+		const root = resolve(directory ?? join(import.meta.dir, '..'))
 		const pkg = (await readManifest(join(root, 'package.json')).catch(R.doNothing()))?.name
-		const consumers = pkg ? await findConsumers(pkg, basename(root)) : []
-		const unknown = positionals.filter((name) => !consumers.includes(name))
-		const misuse = pkg
-			? !Number.isSafeInteger(jobs) || jobs < 1
-				? `--jobs ${values.jobs} is not a positive integer`
-				: unknown.length > 0
-					? `not a consumer of ${pkg}: ${unknown.join(', ')}; valid: ${consumers.join(', ')}`
-					: ''
-			: `--package ${values.package}: no package.json with a name there; pass the package's directory`
-		if (misuse || !pkg) {
-			console.error(`bun fleet ci: ${misuse}`)
-			return MISUSE
-		}
+		if (!pkg)
+			throw new Refusal(
+				'invalid_input',
+				`--package ${directory}: no package.json with a name there`,
+				"pass the package's directory",
+			)
+		const consumers = await findConsumers(pkg, basename(root))
+		const unknown = repos.filter((name) => !consumers.includes(name))
+		if (unknown.length > 0)
+			throw new Refusal(
+				'invalid_input',
+				`not a consumer of ${pkg}: ${unknown.join(', ')}`,
+				`valid: ${consumers.join(', ')}`,
+			)
 		const scratch = await mkdtemp(join(tmpdir(), 'fleet-ci-pack-'))
 		try {
 			const tarball = join(scratch, 'package.tgz')
 			const packed = await shell(root, ['bun', 'pm', 'pack', '--quiet', '--filename', tarball])
 			if (packed.code) throw new Error(`bun pm pack failed:\n${tail(packed.output)}`)
 			const rows = await eachRepo(
-				positionals.length > 0 ? positionals : consumers,
+				repos.length > 0 ? repos : consumers,
 				async (repository) => {
 					const row = await check(repository, tarball, pkg)
-					if (!values.json)
-						console.log(
-							`${MARK[row.status].padEnd(5)} ${row.repo}${row.tail ? `\n${row.tail.replaceAll(/^/gm, ' '.repeat(8))}` : ''}`,
-						)
+					console.error(
+						`${MARK[row.status].padEnd(5)} ${row.repo}${row.tail ? `\n${row.tail.replaceAll(/^/gm, ' '.repeat(8))}` : ''}`,
+					)
 					return row
 				},
 				jobs,
 			)
-			const counts = R.countBy(rows, (row) => row.status)
-			if (values.json) console.log(JSON.stringify(rows, null, '\t'))
-			else
-				console.log(
-					`\n${rows.length} repos: ${R.entries(MARK)
-						.map(([status]) => `${counts[status] ?? 0} ${status}`)
-						.join(', ')}`,
-				)
-			return rows.some((row) => row.status === 'fail' || row.status === 'error') ? 1 : 0
+			return rows
 		} finally {
 			await rm(scratch, { recursive: true, force: true })
 		}
 	},
+	text: (rows) => {
+		const counts = R.countBy(rows, (row) => row.status)
+		return `${rows.length} repos: ${R.keys(MARK)
+			.map((status) => `${counts[status] ?? 0} ${status}`)
+			.join(', ')}`
+	},
+	failed: (rows) => rows.some((row) => row.status === 'fail' || row.status === 'error'),
 })
