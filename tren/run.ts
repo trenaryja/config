@@ -24,9 +24,7 @@ const compileCache = process.env.NODE_COMPILE_CACHE ? {} : { NODE_DISABLE_COMPIL
 /** exit code of a command with stdio streamed through; `stdout: 2` sends its stdout to stderr, keeping ours for data; `env` reaches this child only */
 export const run = (
 	cmd: readonly string[],
-	cwd?: string,
-	stdout: 'inherit' | 2 = 'inherit',
-	env: Record<string, string> = {},
+	{ cwd, stdout = 'inherit', env = {} }: { cwd?: string; stdout?: 'inherit' | 2; env?: Record<string, string> } = {},
 ) => spawn(cmd, { cwd, env: { ...compileCache, ...process.env, ...env }, stdio: ['inherit', stdout, 'inherit'] }).exited
 
 /** a workspace root leaves its members to their own chk, which turbo filters and caches per package */
@@ -104,7 +102,7 @@ export const runSteps = async (
 ) => {
 	const steps: Step[] = []
 	for (const [step, cmd] of commands) {
-		const code = await run(cmd, undefined, dataOnly ? 2 : 'inherit')
+		const code = await run(cmd, { stdout: dataOnly ? 2 : 'inherit' })
 		steps.push({ step, code })
 		if (code && !keepGoing) break
 	}

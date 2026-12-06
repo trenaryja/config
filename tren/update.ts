@@ -134,7 +134,7 @@ const updatePass = async (
 		}
 		await editJson(root, manifest, apply).run()
 		const age = ignoreReleaseAge ? ['--minimum-release-age', '0'] : []
-		const code = await run(['bun', 'install', ...age, ...install], join(root, dirname(manifest)), 2)
+		const code = await run(['bun', 'install', ...age, ...install], { cwd: join(root, dirname(manifest)), stdout: 2 })
 		if (code) throw new Error(`bun install in ${dirname(manifest)} exited ${code}; its output is above`)
 	}
 	return { findings, held, plans, applied, skipped }

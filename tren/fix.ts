@@ -13,8 +13,8 @@ export default defineCommand({
 		const root = gitRoot(process.cwd())
 		const fixed = root ? await fixOffline(root) : []
 		const stdout = dataOnly ? 2 : 'inherit'
-		const lintCode = await run(await eslint(['--fix', ...args]), undefined, stdout)
-		const fmtCode = await run(await fmt(), undefined, stdout)
+		const lintCode = await run(await eslint(['--fix', ...args]), { stdout })
+		const fmtCode = await run(await fmt(), { stdout })
 		const remaining = root ? (await diagnoseOffline(root)).filter((finding) => !finding.hold) : []
 		return { fixed, remaining: remaining.map(toJson), eslint: lintCode, fmt: fmtCode }
 	},

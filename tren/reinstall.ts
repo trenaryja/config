@@ -31,7 +31,7 @@ export default defineCommand({
 		await removeIgnored(root, ['node_modules'])
 		let code = 1
 		try {
-			code = await run(['bun', 'install', ...args], root, dataOnly ? 2 : 'inherit')
+			code = await run(['bun', 'install', ...args], { cwd: root, stdout: dataOnly ? 2 : 'inherit' })
 		} finally {
 			if (aside && code) renameSync(`${lockfile}.tren-old`, lockfile)
 			else rmSync(`${lockfile}.tren-old`, { force: true })

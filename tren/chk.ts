@@ -19,7 +19,10 @@ export const runChecks = async (args: readonly string[], context: Context) => {
 	const next = 'next' in depsOf(await manifest())
 	// typegen loads next.config, whose env.ts import would demand runtime secrets a static check never needs
 	const typegen = next
-		? await run(['bun', 'next', 'typegen'], undefined, context.dataOnly ? 2 : 'inherit', { SKIP_ENV_VALIDATION: '1' })
+		? await run(['bun', 'next', 'typegen'], {
+				stdout: context.dataOnly ? 2 : 'inherit',
+				env: { SKIP_ENV_VALIDATION: '1' },
+			})
 		: 0
 	if (typegen) return [{ step: 'next typegen', code: typegen }]
 	const files = trackedFiles(process.cwd())
