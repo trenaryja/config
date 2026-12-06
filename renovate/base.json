@@ -1,22 +1,31 @@
 {
 	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
-	"extends": ["config:recommended", "group:allNonMajor"],
+	"extends": ["config:best-practices", "group:allNonMajor"],
+	"ignorePresets": [":pinDevDependencies"],
 	"labels": ["dependencies"],
 	"schedule": ["* 4-7 * * 1"],
-	"lockFileMaintenance": {
-		"enabled": true
-	},
+	"minimumReleaseAge": "3 days",
 	"packageRules": [
 		{
-			"description": "Minors, patches and the weekly lockfile refresh fast-forward the default branch once its checks pass; a failure opens a PR instead",
-			"matchUpdateTypes": ["minor", "patch", "digest", "lockFileMaintenance"],
+			"description": "Minors, patches and digests fast-forward the default branch once its checks pass; a failure opens a PR instead",
+			"matchUpdateTypes": ["minor", "patch", "digest", "pinDigest"],
 			"automerge": true,
 			"automergeType": "branch"
+		},
+		{
+			"description": "A lockfile refresh deletes bun.lock and re-resolves every ^ range to its newest release, unchecked by minimumReleaseAge, so it stays off",
+			"matchUpdateTypes": ["lockFileMaintenance"],
+			"enabled": false
 		},
 		{
 			"description": "A major waits on the Dependency Dashboard for a tick, or for tren update --latest",
 			"matchUpdateTypes": ["major"],
 			"dependencyDashboardApproval": true
+		},
+		{
+			"description": "Every repo's CI calls config's reusable workflow @main, so a config push reaches the fleet at once; a pinned digest would lag it a week",
+			"matchPackageNames": ["trenaryja/**"],
+			"pinDigests": false
 		},
 		{
 			"description": "typescript-eslint needs the `typescript` JS API, which TS 7 lacks; drop once a typescript-eslint release supports TS 7.1 (typescript-eslint#12803)",

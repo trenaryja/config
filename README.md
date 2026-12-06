@@ -87,7 +87,7 @@ In `package.json`:
 { "extends": ["github>trenaryja/config//renovate/base"] }
 ```
 
-One grouped update a week plus a lockfile refresh, merged automatically once CI passes. Majors wait for your approval on the Dependency Dashboard.
+One grouped update a week, each release at least 3 days old (`minimumReleaseAge`, which `tren update` and doctor honor too), merged automatically once CI passes. Majors wait for your approval on the Dependency Dashboard.
 
 ## release-it
 
