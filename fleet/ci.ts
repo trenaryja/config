@@ -32,6 +32,15 @@ const steps = async (...commands: readonly (readonly [cwd: string, cmd: readonly
 
 const tail = (output: string) => output.trim().split('\n').slice(-6).join('\n')
 
+/** the lines a failing step reports; timings and digests vary run to run, so a whole-output compare would never match */
+const failureLines = (output: string) =>
+	new Set(
+		output
+			.split('\n')
+			.map((line) => line.trim())
+			.filter((line) => /\berror\b|✖|\bFailed\b|\[warn\]/i.test(line)),
+	)
+
 /** wherever the consumer declares this package: a workspace root and its members each get their own `bun add` */
 const declaring = async (worktree: string, repository: string, pkg: string) =>
 	R.pipe(
@@ -52,7 +61,7 @@ const ciCommand = async (worktree: string) =>
 
 const MARK = { ok: '✓', hold: 'hold', fail: '✗', error: 'error' }
 
-/** red with the working copy is a regression only if the installed version passes: a repo red on both is a pre-existing hold */
+/** red with the working copy is a pre-existing hold only when the installed version fails with every same failure line: an older red elsewhere must not mask a new one */
 const check = async (repository: string, tarball: string, pkg: string) => {
 	const row = (status: keyof typeof MARK, output = '') => ({ repo: repository, status, tail: output })
 	const root = `${GIT}/${repository}`
@@ -75,7 +84,9 @@ const check = async (repository: string, tarball: string, pkg: string) => {
 			[worktree, ['bun', 'install']],
 			[worktree, ci],
 		)
-		return row(baseline ? 'hold' : 'fail', tail(red.output))
+		if (!baseline) return row('fail', tail(red.output))
+		const newFailures = [...failureLines(red.output).difference(failureLines(baseline.output))]
+		return newFailures.length > 0 ? row('fail', newFailures.slice(-6).join('\n')) : row('hold', tail(red.output))
 	} catch (error) {
 		return row('error', messageOf(error))
 	} finally {
@@ -97,7 +108,7 @@ export const ci = defineCommand({
 			.meta({ placeholder: 'dir' })
 			.describe('directory of the package to pack (default config)'),
 	},
-	description: `Packs the package's working copy once, then per consumer: a detached worktree of HEAD (the checkout itself is never touched), the tarball installed wherever it is declared, then its ci script (or tren ci).\nRed with the tarball: red with the installed version too is a pre-existing hold; green there is a regression.\nA repo that cannot be tested is an error row and fails the run.`,
+	description: `Packs the package's working copy once, then per consumer: a detached worktree of HEAD (the checkout itself is never touched), the tarball installed wherever it is declared, then its ci script (or tren ci).\nRed with the tarball: a regression, unless the installed version fails with every same failure line too, which is a pre-existing hold.\nA repo that cannot be tested is an error row and fails the run.`,
 	run: async ({ repos, jobs, package: directory }) => {
 		const root = resolve(directory ?? join(import.meta.dir, '..'))
 		const pkg = (await readManifest(join(root, 'package.json')).catch(R.doNothing()))?.name
