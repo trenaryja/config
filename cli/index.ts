@@ -5,7 +5,15 @@ import { z } from 'zod'
 import { columnLines } from './columns.ts'
 import { type Command, invalidInput, metaOf, Refusal } from './command.ts'
 
-export * from './command.ts'
+export {
+	defineCommand,
+	Refusal,
+	type Choices,
+	type Command,
+	type Context,
+	type RefusalCode,
+	type Result,
+} from './command.ts'
 
 /** Commands by name; a nested record is a group, named before its commands: `fleet lint scan` */
 export type Commands = { readonly [name: string]: Command | Commands }
