@@ -337,6 +337,15 @@ export const lint = {
 		summary: 'every hit of one rule with inline disables ignored, from the cache',
 		returns: 'the hits',
 		input: { ruleId: z.string().meta({ positional: true }) },
+		choices: {
+			ruleId: async () =>
+				R.pipe(
+					R.countBy(tagged(await freshScans(), 'working'), (hit) => hit.check),
+					R.entries(),
+					R.sortBy([([, hits]) => hits, 'desc']),
+					R.map(([value, hits]) => ({ value, label: `${value} (${hits})` })),
+				),
+		},
 		run: async ({ ruleId }) => tagged(await freshScans(), 'working').filter((hit) => hit.check === ruleId),
 		text: (hits, { ruleId }) =>
 			[
