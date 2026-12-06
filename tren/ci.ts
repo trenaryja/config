@@ -1,26 +1,34 @@
-import { chk } from './chk.ts'
+import { defineCommand } from '../cli/index.ts'
+import { runChecks } from './chk.ts'
 import { trackedFiles } from './repo.ts'
-import { defineCommand, manifest, run } from './run.ts'
+import { eslintArgs, manifest, repoRoot, runSteps, stepsResult } from './run.ts'
 
 /** `bun test` exits 1 when it finds no tests */
 const TEST_FILE = /(?:\.|_)(?:test|spec)\.[cm]?[jt]sx?$/
 
 export default defineCommand({
-	scope: 'repo',
-	passThrough: 'eslint',
-	run: async ({ args }) => {
+	summary: "the repo's chk script, then its build script, then bun test when it has tests",
+	...stepsResult,
+	input: { args: eslintArgs },
+	run: async ({ args }, context) => {
+		repoRoot()
 		const { scripts } = await manifest()
-		const code = scripts.chk ? await run(['bun', 'run', 'chk', ...args]) : await chk(args)
-		if (code) return code
-		for (const step of [
-			...('build' in scripts ? [['bun', 'run', 'build']] : []),
-			...(!/\bbun test\b/.test(scripts.chk ?? '') && trackedFiles(process.cwd()).some((file) => TEST_FILE.test(file))
-				? [['bun', 'test']]
-				: []),
-		]) {
-			const stepCode = await run(step)
-			if (stepCode) return stepCode
-		}
-		return 0
+		const checks = scripts.chk
+			? await runSteps([['bun run chk', ['bun', 'run', 'chk', ...args]]], context)
+			: await runChecks(args, context)
+		if (stepsResult.failed(checks)) return checks
+		return [
+			...checks,
+			...(await runSteps(
+				[
+					...('build' in scripts ? [['bun run build', ['bun', 'run', 'build']] as const] : []),
+					...(!/\bbun test\b/.test(scripts.chk ?? '') &&
+					trackedFiles(process.cwd()).some((file) => TEST_FILE.test(file))
+						? [['bun test', ['bun', 'test']] as const]
+						: []),
+				],
+				context,
+			)),
+		]
 	},
 })

@@ -1,7 +1,9 @@
 import { dirname, join } from 'node:path'
 import { styleText } from 'node:util'
 import * as R from 'remeda'
-import { columns } from './columns.ts'
+import { z } from 'zod'
+import { columns } from '../cli/columns.ts'
+import { defineCommand } from '../cli/index.ts'
 import {
 	depsOf,
 	editJson,
@@ -13,7 +15,7 @@ import {
 	strings,
 	trackedFiles,
 } from './repo.ts'
-import { defineCommand, jsonFlag, run } from './run.ts'
+import { repoRoot, run } from './run.ts'
 import { behindFindings } from './versions.ts'
 
 /** the part of a version whose change breaks consumers: 0.x breaks on the minor, as Renovate counts it */
@@ -36,7 +38,7 @@ const KINDS = {
 } as const
 
 /** styleText drops the colour when stdout isn't a terminal */
-const report = (rows: readonly Row[], current: readonly string[], dryRun: boolean) => {
+const report = (rows: readonly Row[], notBehind: readonly string[], dryRun: boolean) => {
 	const aligned = R.zip(rows, columns(rows.map((row) => [row.dep, row.from, row.to])))
 	const line = ([{ kind, note }, [dep = '', from = '', to = '']]: (typeof aligned)[number]) =>
 		`  ${styleText(KINDS[kind].tone, KINDS[kind].mark)} ${dep}  ${styleText('dim', from)} → ${styleText(KINDS[kind].tone, to)}${note ? `  ${styleText('dim', note)}` : ''}`
@@ -57,7 +59,7 @@ const report = (rows: readonly Row[], current: readonly string[], dryRun: boolea
 		majors.length > 0 && `${majors.length} major waiting: tren update --latest ${R.unique(majors).join(' ')}`,
 		ofKind('held').length > 0 && `${ofKind('held').length} held`,
 		ofKind('skipped').length > 0 && `${ofKind('skipped').length} skipped`,
-		current.length > 0 && `already latest or not a dependency: ${current.join(', ')}`,
+		notBehind.length > 0 && `already latest or not a dependency: ${notBehind.join(', ')}`,
 	].filter(Boolean)
 	return [...sections, summary.join(styleText('dim', ' · '))].join('\n\n')
 }
@@ -132,44 +134,42 @@ const updatePass = async (
 		}
 		await editJson(root, manifest, apply).run()
 		const code = await run(['bun', 'install', ...install], join(root, dirname(manifest)), 2)
-		if (code) return { code, findings, held, plans, applied, skipped }
+		if (code) throw new Error(`bun install in ${dirname(manifest)} exited ${code}; its output is above`)
 	}
-	return { code: 0, findings, held, plans, applied, skipped }
+	return { findings, held, plans, applied, skipped }
 }
 
 export default defineCommand({
-	scope: 'repo',
-	passThrough: 'bun install',
-	positionals: '[<dep>...]',
-	options: {
-		latest: { type: 'boolean', about: 'take majors too' },
-		'dry-run': { type: 'boolean', about: 'print the first round of moves without writing or installing' },
-		'ignore-release-age': {
-			type: 'boolean',
-			about: "take releases younger than Renovate's minimumReleaseAge, e.g. a fix out today",
-		},
-		json: jsonFlag('[{ kind, path, dep, from, to, note }], one row per move, major waiting or hold'),
+	summary: 'move every dep to its latest version unless doctor holds it back',
+	returns: '{ rows: [{ kind, path, dep, from, to, note }], notBehind }, one row per move, major waiting or hold',
+	input: {
+		args: z
+			.array(z.string())
+			.default([])
+			.meta({ positional: true, placeholder: 'dep' })
+			.describe('deps to narrow to, and after -- flags for each bun install'),
+		latest: z.boolean().optional().describe('take majors too'),
+		dryRun: z.boolean().optional().describe('print the first round of moves without writing or installing'),
+		ignoreReleaseAge: z
+			.boolean()
+			.optional()
+			.describe("take releases younger than Renovate's minimumReleaseAge, e.g. a fix out today"),
 	},
-	details: `Minors and patches by default; a major is listed until --latest takes it. Naming deps narrows either mode to them.
+	description: `Minors and patches by default; a major is listed until --latest takes it. Naming deps narrows either mode to them.
 Moves only to releases at least Renovate's minimumReleaseAge old (the repo's renovate.json, else config's preset), as Renovate does.
 Skips every dep doctor holds back — engines or a described Renovate allowedVersions keeps it — and prints why.
 Repeats until a round moves nothing, so a hold that the round's own updates clear (react before react-dom) doesn't need a second run.
-Any other flag goes to each bun install; give a valued one as --flag=value, or its value reads as a dep.`,
-	run: async ({ args, values, positionals, root }) => {
+A flag after -- goes to each bun install; give a valued one as --flag=value, or its value reads as a dep.`,
+	run: async ({ args, latest = false, dryRun = false, ignoreReleaseAge = false }) => {
+		const root = repoRoot()
+		const [install, deps] = R.partition(args, (arg) => arg.startsWith('-'))
 		const done = new Set<string>()
-		const mode = {
-			latest: Boolean(values.latest),
-			dryRun: Boolean(values['dry-run']),
-			ignoreReleaseAge: Boolean(values['ignore-release-age']),
-			install: args.filter((arg) => arg.startsWith('-')),
-		}
-		const first = await updatePass(root, positionals, mode, done)
-		if (first.code) return first.code
+		const mode = { latest, dryRun, ignoreReleaseAge, install }
+		const first = await updatePass(root, deps, mode, done)
 		let last = first
 		const moved = [...first.applied]
 		while (!mode.dryRun && last.applied.length > 0) {
-			last = await updatePass(root, positionals, mode, done)
-			if (last.code) return last.code
+			last = await updatePass(root, deps, mode, done)
 			moved.push(...last.applied)
 		}
 		const applied = R.values(R.groupBy(moved, (row) => `${row.path}:${row.dep}`)).map((moves) => ({
@@ -183,15 +183,7 @@ Any other flag goes to each bun install; give a valued one as --flag=value, or i
 			...last.skipped,
 			...last.held.map((finding) => rowOf('held', finding, finding.reason)),
 		]
-		console.log(
-			values.json
-				? JSON.stringify(rows, null, '\t')
-				: report(
-						rows,
-						positionals.filter((dep) => first.findings.every((finding) => finding.dep !== dep)),
-						mode.dryRun,
-					),
-		)
-		return 0
+		return { rows, notBehind: deps.filter((dep) => first.findings.every((finding) => finding.dep !== dep)) }
 	},
+	text: ({ rows, notBehind }, { dryRun = false }) => report(rows, notBehind, dryRun),
 })

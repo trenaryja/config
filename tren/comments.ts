@@ -1,10 +1,12 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import * as R from 'remeda'
+import { z } from 'zod'
+import { columnLines } from '../cli/columns.ts'
+import { defineCommand, Refusal } from '../cli/index.ts'
 import { GENERATED_GLOBS } from '../eslint/generated-globs.js'
-import { columnLines } from './columns.ts'
 import { gitRoot, readText, trackedFiles } from './repo.ts'
-import { defineCommand, jsonFlag, MISUSE } from './run.ts'
+import { repoRoot } from './run.ts'
 
 const SLASH_EXTS = new Set('c cjs cpp cts go h java js json5 jsonc jsx kt less mjs mts rs scss swift ts tsx'.split(' '))
 const HASH_EXTS = new Set(['bash', 'conf', 'py', 'rb', 'sh', 'tf', 'tfvars', 'toml', 'yaml', 'yml', 'zsh'])
@@ -291,37 +293,27 @@ const list = ({ hits }: Scan, rule: string) => {
 }
 
 export default defineCommand({
-	scope: 'repo',
-	positionals: '[<path>]',
-	options: {
-		list: { type: 'string', value: 'rule', about: 'every hit for one rule, as file:line' },
-		json: jsonFlag('{ files, commentLines, hits }'),
+	summary: 'score every comment against the mechanical comment rules; never edits',
+	returns: '{ target, files, commentLines, hits }',
+	input: {
+		path: z.string().optional().meta({ positional: true }),
+		list: z.string().optional().meta({ placeholder: 'rule' }).describe('every hit for one rule, as file:line'),
 	},
-	details: `Scores every comment in the git-tracked files under <path> (default: the repo root) against the mechanical comment rules in ~/CLAUDE.md. Never edits, and exits 0 whatever it finds; \`tren doctor comments\` is the gate.
+	description: `Scores every comment in the git-tracked files under <path> (default: the repo root) against the mechanical comment rules in ~/CLAUDE.md. Never edits, and exits 0 whatever it finds; \`tren doctor comments\` is the gate.
 An unflagged comment is not thereby a good one: whether deleting it would mislead the next agent stays a reader's call.
 
 Rules (cut = the rule alone is grounds; review = read it, measured results legitimately carry numbers):
 ${formatRules()}
 
 Skip a file: comment-audit=off in .gitattributes.`,
-	run: async ({ values, positionals, root }) => {
-		const target = positionals[0] ?? root
-		if (!statSync(target, { throwIfNoEntry: false })?.isDirectory()) {
-			console.error(`tren comments: ${target} is not a directory; pass a directory inside the repository`)
-			return MISUSE
-		}
-		if (gitRoot(target) !== root) {
-			console.error(`tren comments: ${target} is not inside this repository`)
-			return MISUSE
-		}
-		const result = await scan(target)
-		console.log(
-			values.json
-				? JSON.stringify(result, null, '\t')
-				: values.list === undefined
-					? report(result, target)
-					: list(result, values.list),
-		)
-		return 0
+	run: async ({ path }) => {
+		const root = repoRoot()
+		const target = path ?? root
+		if (!statSync(target, { throwIfNoEntry: false })?.isDirectory())
+			throw new Refusal('invalid_input', `${target} is not a directory`, 'pass a directory inside the repository')
+		if (gitRoot(target) !== root)
+			throw new Refusal('invalid_input', `${target} is not inside this repository`, 'pass a directory inside it')
+		return { target, ...(await scan(target)) }
 	},
+	text: (result, { list: rule }) => (rule === undefined ? report(result, result.target) : list(result, rule)),
 })

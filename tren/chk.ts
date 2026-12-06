@@ -1,6 +1,7 @@
 import { basename, dirname } from 'node:path'
+import { type Context, defineCommand } from '../cli/index.ts'
 import { depsOf, trackedFiles } from './repo.ts'
-import { defineCommand, eslint, fmt, manifest, run } from './run.ts'
+import { eslint, eslintArgs, fmt, manifest, repoRoot, run, runSteps, stepsResult } from './run.ts'
 
 /** `bun check` fails on "Nothing to check" without one */
 const TS_FILE = /\.[cm]?tsx?$/
@@ -14,22 +15,35 @@ const nestedProjects = (files: readonly string[]) => {
 		.filter((dir) => packages.every((pkg) => dir !== pkg && !dir.startsWith(`${pkg}/`)))
 }
 
-export const chk = async (args: readonly string[]) => {
+export const runChecks = async (args: readonly string[], context: Context) => {
 	const next = 'next' in depsOf(await manifest())
 	// typegen loads next.config, whose env.ts import would demand runtime secrets a static check never needs
-	const typegen = next ? await run(['bun', 'next', 'typegen'], undefined, 'inherit', { SKIP_ENV_VALIDATION: '1' }) : 0
-	if (typegen) return typegen
-	/** every check runs, so one red step doesn't hide the others; the first failure's code wins */
+	const typegen = next
+		? await run(['bun', 'next', 'typegen'], undefined, context.dataOnly ? 2 : 'inherit', { SKIP_ENV_VALIDATION: '1' })
+		: 0
+	if (typegen) return [{ step: 'next typegen', code: typegen }]
 	const files = trackedFiles(process.cwd())
-	const codes = []
-	for (const step of [
-		...(files.some((file) => TS_FILE.test(file)) ? [['bun', 'check', '--no-script']] : []),
-		...nestedProjects(files).map((dir) => ['bun', 'check', '--no-script', '-p', dir]),
-		await fmt('--check'),
-		await eslint(args, '--max-warnings=0'),
-	])
-		codes.push(await run(step))
-	return codes.find(Boolean) ?? 0
+	/** every check runs, so one red step doesn't hide the others */
+	return runSteps(
+		[
+			...(files.some((file) => TS_FILE.test(file)) ? [['bun check', ['bun', 'check', '--no-script']] as const] : []),
+			...nestedProjects(files).map(
+				(dir) => [`bun check -p ${dir}`, ['bun', 'check', '--no-script', '-p', dir]] as const,
+			),
+			['format', await fmt('--check')],
+			['eslint', await eslint(args, '--max-warnings=0')],
+		],
+		context,
+		true,
+	)
 }
 
-export default defineCommand({ scope: 'repo', passThrough: 'eslint', run: ({ args }) => chk(args) })
+export default defineCommand({
+	summary: 'typecheck, format check and lint; the gate before a commit',
+	...stepsResult,
+	input: { args: eslintArgs },
+	run: ({ args }, context) => {
+		repoRoot()
+		return runChecks(args, context)
+	},
+})

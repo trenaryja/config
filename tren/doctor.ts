@@ -2,6 +2,7 @@ import { basename, dirname, join } from 'node:path'
 import * as R from 'remeda'
 import ts from 'typescript'
 import { z } from 'zod'
+import { defineCommand, Refusal } from '../cli/index.ts'
 import { formatRules, isGenerated, scan } from './comments.ts'
 import { compilerFindings } from './compiler.ts'
 import { unusedDeps } from './deps.ts'
@@ -23,7 +24,7 @@ import {
 	trackedFiles,
 	within,
 } from './repo.ts'
-import { defineCommand, jsonFlag, MISUSE } from './run.ts'
+import { repoRoot } from './run.ts'
 import { scriptFindings } from './scripts.ts'
 import { vercelFindings } from './vercel.ts'
 import { behindFindings } from './versions.ts'
@@ -291,10 +292,11 @@ export const diagnose = async (root: string, checks: ReadonlySet<Check> = new Se
 
 export const location = ({ path, line, column }: Finding) => [path, line, column].filter(R.isDefined).join(':')
 
-export const format = (finding: Finding) =>
-	`${finding.hold ? 'hold ' : ''}${location(finding)}: ${finding.message}${finding.fix ? ' (--fix)' : ''}`
-
+/** A finding as `--json` prints it: its repair reduced to whether `--fix` has one */
 export const toJson = ({ fix, ...finding }: Finding) => ({ ...finding, fixable: Boolean(fix) })
+
+export const format = (finding: ReturnType<typeof toJson>) =>
+	`${finding.hold ? 'hold ' : ''}${location(finding)}: ${finding.message}${finding.fixable ? ' (--fix)' : ''}`
 
 /** so two edits to one package.json never race */
 const fixesOf = (findings: readonly Finding[], offline: boolean) =>
@@ -321,21 +323,25 @@ export const fixOffline = async (root: string) =>
 	(await apply(root, fixesOf(await diagnoseOffline(root), true))).touched
 
 /** the selection both `tren doctor` and `bun fleet doctor` take */
-export const SELECT_OPTIONS = {
-	skip: { type: 'string', multiple: true, value: 'check', about: 'leave a check out; repeatable' },
-	offline: {
-		type: 'boolean',
-		about: `leave out the checks that need the network (${NETWORK.join(', ')}); with --fix, skip the repairs that run bun add or bun remove`,
-	},
-	remote: {
-		type: 'boolean',
-		about: `also run the checks that ask a hosting account (${REMOTE.join(', ')}); needs \`vercel login\`. With --fix, vercel-node also runs \`vercel project update --node-version <newest> --yes\`, changing the Production project's setting`,
-	},
-	holds: {
-		type: 'boolean',
-		about: 'print only the holds, each with its reason; the exit code still counts every finding',
-	},
-} as const
+export const SELECT_INPUT = {
+	skip: z.array(z.string()).optional().meta({ placeholder: 'check' }).describe('leave a check out; repeatable'),
+	offline: z
+		.boolean()
+		.optional()
+		.describe(
+			`leave out the checks that need the network (${NETWORK.join(', ')}); with --fix, skip the repairs that run bun add or bun remove`,
+		),
+	remote: z
+		.boolean()
+		.optional()
+		.describe(
+			`also run the checks that ask a hosting account (${REMOTE.join(', ')}); needs \`vercel login\`. With --fix, vercel-node also runs \`vercel project update --node-version <newest> --yes\`, changing the Production project's setting`,
+		),
+	holds: z
+		.boolean()
+		.optional()
+		.describe('print only the holds, each with its reason; the exit code still counts every finding'),
+}
 
 export const DETAILS = `Checks: ${CHECKS.join(', ')}. No check named runs them all, the remote ones only with --remote.
 
@@ -344,76 +350,74 @@ ${formatRules()}
 
 Skip a file's comments: comment-audit=off in .gitattributes.`
 
-/** the checks to run, and why the selection is misuse if it is */
+/** the checks to run; a selection that names an unknown check or contradicts itself refuses */
 export const selectChecks = (
 	named: readonly string[],
 	values: { skip?: readonly string[]; offline?: boolean; remote?: boolean },
 ) => {
 	const unknown = [...named, ...(values.skip ?? [])].filter((check) => !R.isIncludedIn(check, CHECKS))
-	const misuse = [
-		[unknown.length > 0, `unknown check ${unknown.join(', ')}; valid: ${CHECKS.join(', ')}`],
+	const refusal = (
 		[
-			!values.remote && named.some((check) => R.isIncludedIn(check, REMOTE)),
-			`${REMOTE.join(' and ')} ask Vercel, so they need --remote`,
-		],
-		[
-			values.offline && (Boolean(values.remote) || named.some((check) => !R.isIncludedIn(check, OFFLINE))),
-			'--offline leaves out the checks that need the network, so --remote and naming one contradict it',
-		],
-	] as const
+			[unknown.length > 0, `unknown check ${unknown.join(', ')}`, `valid: ${CHECKS.join(', ')}`],
+			[
+				!values.remote && named.some((check) => R.isIncludedIn(check, REMOTE)),
+				`${REMOTE.join(' and ')} ask Vercel`,
+				'add --remote',
+			],
+			[
+				values.offline && (Boolean(values.remote) || named.some((check) => !R.isIncludedIn(check, OFFLINE))),
+				'--offline leaves out the checks that need the network, so --remote and naming one contradict it',
+				'drop --offline, or the network checks',
+			],
+		] as const
+	).find(([wrong]) => wrong)
+	if (refusal) throw new Refusal('invalid_input', refusal[1], refusal[2])
 	const skipped = new Set(values.skip)
-	return {
-		misuse: misuse.find(([wrong]) => wrong)?.[1],
-		checks: new Set(
-			(values.remote ? CHECKS : values.offline ? OFFLINE : LOCAL).filter(
-				(check) => (named.length === 0 || named.includes(check)) && !skipped.has(check),
-			),
+	return new Set(
+		(values.remote ? CHECKS : values.offline ? OFFLINE : LOCAL).filter(
+			(check) => (named.length === 0 || named.includes(check)) && !skipped.has(check),
 		),
-	}
+	)
 }
 
 export const shown = (findings: readonly Finding[], holds = false) =>
 	holds ? findings.filter((finding) => finding.hold) : findings
 
 export default defineCommand({
-	scope: 'repo',
-	positionals: '[<check>...]',
-	options: {
-		...SELECT_OPTIONS,
-		fix: { type: 'boolean', about: 'apply every repair marked (--fix), then report what remains' },
-		'dry-run': { type: 'boolean', about: 'with --fix, print what each repair would touch and write nothing; exits 0' },
-		json: jsonFlag(
-			'{ root, findings }, each finding with its check id and whether --fix repairs it; with --dry-run, { root, fixes }',
-		),
+	summary:
+		'check the repo against every fleet standard; the network checks keep it out of chk and ci, and --offline skips them',
+	returns:
+		'{ root, findings, failing }, each finding with its check id and whether --fix repairs it; with --dry-run, { root, fixes }',
+	input: {
+		checks: z.array(z.string()).default([]).meta({ positional: true, placeholder: 'check' }),
+		...SELECT_INPUT,
+		fix: z.boolean().optional().describe('apply every repair marked (--fix), then report what remains'),
+		dryRun: z
+			.boolean()
+			.optional()
+			.describe('with --fix, print what each repair would touch and write nothing; exits 0'),
 	},
-	details: DETAILS,
-	run: async ({ values, positionals, root }) => {
-		const { checks, misuse } = selectChecks(positionals, values)
-		const usage =
-			misuse ?? (values['dry-run'] && !values.fix ? '--dry-run previews --fix, so it needs --fix' : undefined)
-		if (usage) {
-			console.error(`tren doctor: ${usage}`)
-			return MISUSE
-		}
+	description: DETAILS,
+	run: async ({ checks: named, dryRun, fix, ...values }) => {
+		if (dryRun && !fix) throw new Refusal('invalid_input', '--dry-run previews --fix', 'add --fix')
+		const checks = selectChecks(named, values)
+		const root = repoRoot()
 		const offline = Boolean(values.offline)
 		const found = await diagnose(root, checks)
 		const fixes = fixesOf(found, offline)
-		if (values['dry-run']) {
-			if (values.json)
-				console.log(
-					JSON.stringify({ root, fixes: fixes.map(({ files, install = false }) => ({ files, install })) }, null, '\t'),
-				)
-			else
-				for (const { files, install } of fixes)
-					console.log(`would touch ${files.join(', ') || 'no local file'}${install ? ' (runs bun)' : ''}`)
-			return 0
-		}
-		const { touched, ran } = values.fix ? await apply(root, fixes) : { touched: [], ran: 0 }
+		if (dryRun) return { root, fixes: fixes.map(({ files, install = false }) => ({ files, install })) }
+		const { touched, ran } = fix ? await apply(root, fixes) : { touched: [], ran: 0 }
 		await formatFiles(root, touched)
 		const findings = ran > 0 ? await diagnose(root, checks) : found
-		const printed = shown(findings, values.holds)
-		if (values.json) console.log(JSON.stringify({ root, findings: printed.map(toJson) }, null, '\t'))
-		else for (const finding of printed) console.log(format(finding))
-		return failing(findings) ? 1 : 0
+		return { root, findings: shown(findings, values.holds).map(toJson), failing: failing(findings) }
 	},
+	text: (result) =>
+		result.fixes
+			? result.fixes
+					.map(
+						({ files, install }) => `would touch ${files.join(', ') || 'no local file'}${install ? ' (runs bun)' : ''}`,
+					)
+					.join('\n')
+			: result.findings.map(format).join('\n'),
+	failed: (result) => Boolean(result.failing),
 })
