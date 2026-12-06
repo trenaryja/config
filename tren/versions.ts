@@ -86,7 +86,11 @@ const renovatePolicy = async (root: string) => {
 		await renovateConfig(join(root, 'renovate.json')),
 	]
 	const age = repo.minimumReleaseAge === undefined ? base.minimumReleaseAge : repo.minimumReleaseAge
-	return { rules: [base, repo].flatMap((config) => config.packageRules), age: age ? parseAge(age) : 0 }
+	const rules = [
+		...base.packageRules.map((rule) => ({ ...rule, source: "config's renovate/base.json" })),
+		...repo.packageRules.map((rule) => ({ ...rule, source: 'renovate.json' })),
+	]
+	return { rules, age: age ? parseAge(age) : 0 }
 }
 /** each declared dep once: its spec and installed version */
 const modelOf = async (root: string, manifest: string) => {
@@ -117,11 +121,12 @@ const behindIn = async (
 				const name = registryName(spec, dep)
 				const tagged = await latest(name)
 				const deprecated = tagged?.deprecated
-				if (!tagged || Bun.semver.order(tagged.version, current) <= 0) return { dep, deprecated }
+				if (!tagged || Bun.semver.order(tagged.version, current) <= 0)
+					return { dep, deprecated, tagged: tagged?.version }
 				const releases = releasesAfter(await packument(name), current, age)
 				const newest = releases.at(-1)
 				const candidate = newest ? { current, newest, releases } : undefined
-				return { dep, deprecated, candidate }
+				return { dep, deprecated, tagged: tagged.version, candidate }
 			} catch (error) {
 				return { dep, problem: `registry unreachable: ${messageOf(error)}` }
 			}
@@ -178,22 +183,37 @@ const behindIn = async (
 			: { ...found, message }
 	})
 	/** an exact spec holds while a described renovate rule names it; a behind pin is already a `behind` finding */
-	/** an exact spec holds while a described renovate rule names it; a behind pin is already a `behind` finding */
-	const pins = R.entries(deps).flatMap(([dep, { spec, current }]): Found[] => {
+	/** a pin or override holds only while a described renovate rule names its dep */
+	const heldBy = (dep: string, message: string, repair: string): Found => {
+		const reason = matching(dep)
+			.flatMap((rule) => (rule.description ? `renovate: ${rule.description}` : []))
+			.join('; ')
+		return reason
+			? { path: manifest, message: `${message}: ${reason}`, reason, hold: true }
+			: { path: manifest, message: `${message} with no described renovate rule naming ${dep}; ${repair}` }
+	}
+	/** a behind pin is already a `behind` finding */
+	const pins = R.entries(deps).flatMap(([dep, { spec, current }]) => {
 		const exact = /^=?\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(spec.replace(/^npm:.+@/, ''))
-		if (!exact || !current || candidates.has(dep)) return []
-		const reasons = matching(dep).flatMap((rule) => (rule.description ? `renovate: ${rule.description}` : []))
-		const message = `${dep} is pinned to ${spec}`
-		return reasons.length > 0
-			? [{ path: manifest, message: `${message}: ${reasons.join('; ')}`, reason: reasons.join('; '), hold: true }]
-			: [
-					{
-						path: manifest,
-						message: `${message} with no described renovate rule behind it; use ^${current}, or give a rule a description saying why`,
-					},
-				]
+		return exact && current && !candidates.has(dep)
+			? heldBy(dep, `${dep} is pinned to ${spec}`, `use ^${current}, or describe a rule saying why`)
+			: []
 	})
-	return { behind, unknown, pins, deprecated }
+	const overrides = R.keys({ ...pkg.overrides, ...pkg.resolutions }).map((dep) =>
+		heldBy(dep, `${dep} is forced by overrides`, 'drop the override, or describe a rule saying why'),
+	)
+	/** a hold the latest release already meets blocks nothing */
+	const stale = checks.flatMap(({ dep, tagged }) =>
+		tagged
+			? matching(dep)
+					.filter((rule) => rule.allowedVersions !== undefined && Bun.semver.satisfies(tagged, rule.allowedVersions))
+					.map((rule) => ({
+						path: manifest,
+						message: `${rule.source} holds ${dep} to ${rule.allowedVersions}, which its latest ${tagged} meets: drop the rule`,
+					}))
+			: [],
+	)
+	return { behind, unknown, holds: [...pins, ...overrides, ...stale], deprecated }
 }
 
 /**
@@ -214,7 +234,10 @@ export const behindFindings = async (root: string, manifests: readonly string[],
 	return {
 		behind: found.flatMap((result) => result.behind),
 		unknown: found.flatMap((result) => result.unknown),
-		pins: found.flatMap((result) => result.pins),
+		holds: R.uniqueBy(
+			found.flatMap((result) => result.holds),
+			(finding) => finding.message,
+		),
 		deprecated: found.flatMap((result) => result.deprecated),
 	}
 }

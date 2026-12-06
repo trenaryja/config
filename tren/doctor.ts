@@ -177,8 +177,8 @@ const REGISTRY = [
 	),
 	entry('compiler', 'none', 'package', eachManifest(compilerFindings)),
 	entry('deps-latest', 'registry', 'deps', async ({ root, manifests }) => {
-		const { behind, unknown, pins, deprecated } = await behindFindings(root, manifests)
-		return [...behind, ...pins, ...deprecated, ...unknown]
+		const { behind, unknown, holds, deprecated } = await behindFindings(root, manifests)
+		return [...behind, ...holds, ...deprecated, ...unknown]
 	}),
 	entry('disables', 'none', 'eslint', async (ctx) =>
 		(await sources(ctx, (file) => CODE.test(file)))

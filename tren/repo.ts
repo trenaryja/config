@@ -57,6 +57,8 @@ const manifestSchema = z.object({
 	exports: z.unknown().optional(),
 	version: z.string().optional(),
 	engines: strings.default({}),
+	overrides: jsonObject.default({}),
+	resolutions: jsonObject.default({}),
 	prettier: z.unknown().optional(),
 	workspaces: z
 		.union([z.array(z.string()), z.object({ packages: z.array(z.string()) }).transform((x) => x.packages)])
