@@ -10,6 +10,7 @@
 	"author": "Justin Trenary",
 	"type": "module",
 	"exports": {
+		"./cli": "./cli/index.ts",
 		"./eslint": "./eslint/index.js",
 		"./prettier": "./prettier.json",
 		"./release-it": "./release-it/base.json",
@@ -20,6 +21,7 @@
 		"tren": "./tren/index.ts"
 	},
 	"files": [
+		"cli",
 		"eslint",
 		"!eslint/typegen.ts",
 		"prettier.json",
@@ -38,6 +40,7 @@
 	},
 	"prettier": "@trenaryja/config/prettier",
 	"dependencies": {
+		"@clack/prompts": "^1.9.0",
 		"@eslint/js": "10.0.1",
 		"@next/eslint-plugin-next": "16.4.3",
 		"@types/bun": "^1.4.4",
