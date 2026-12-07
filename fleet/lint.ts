@@ -55,6 +55,8 @@ const hitSchema = z.object({
 const scanSchema = z.object({
 	repo: z.string(),
 	scannedAt: z.number().default(0),
+	/** a hash, not a date: a checkout that restores eslint/index.js unchanged keeps every scan fresh */
+	config: z.string().default(''),
 	baseline: z.array(hitSchema),
 	working: z.array(hitSchema),
 })
@@ -184,6 +186,7 @@ export const scan = async (repos: readonly string[] = [], onProgress?: (done: nu
 		const result = {
 			repo: repository,
 			scannedAt,
+			config: await configHash(),
 			baseline: await lintRepository(repository, false, '--report-unused-disable-directives'),
 			working: await lintRepository(repository, true, '--report-unused-disable-directives'),
 		}
@@ -219,14 +222,15 @@ const readScans = () => loadScans().catch(() => [])
 
 export const scannedAt = () => (cache().size ? new Date(cache().lastModified) : undefined)
 
-const configChanged = () => Bun.file(`${import.meta.dir}/../eslint/index.js`).lastModified
+const configHash = async () =>
+	new Bun.CryptoHasher('sha1').update(await Bun.file(`${import.meta.dir}/../eslint/index.js`).bytes()).digest('hex')
 
 const rescanCommand = (repos: readonly string[]) => `bun fleet lint scan ${repos.join(' ')}`
 
 /** a rule switched on since a repo's scan reads as 0 hits there, not as unscanned */
 const freshScans = async () => {
-	const scans = await loadScans()
-	const old = scans.filter((entry) => entry.scannedAt < configChanged()).map((entry) => entry.repo)
+	const [scans, config] = [await loadScans(), await configHash()]
+	const old = scans.filter((entry) => entry.config !== config).map((entry) => entry.repo)
 	if (old.length)
 		throw new Error(`stale: ${old.join(', ')} scanned before eslint/index.js changed; run ${rescanCommand(old)}`)
 	return scans
@@ -262,7 +266,7 @@ const unlint = (message: string, rescan: string): Cell => ({
 
 /** a consumer's lint cell, or the reason it has none: a repo missing from the cache, or scanned before it or the config changed, never reads as clean */
 export const lintCells = async (consumers: readonly string[]) => {
-	const scans = await readScans()
+	const [scans, config] = [await readScans(), await configHash()]
 	return (repository: string) => {
 		if (!consumers.includes(repository)) return
 		const command = rescanCommand([repository])
@@ -275,9 +279,9 @@ export const lintCells = async (consumers: readonly string[]) => {
 			statSync(resolve(root, git(root, 'rev-parse', '--git-path', 'index')), { throwIfNoEntry: false })?.mtimeMs ?? 0
 		if (Math.max(changed, staged) > cached.scannedAt)
 			return unlint(`stale: ${repository} changed after its last scan; run ${command}`, repository)
-		return configChanged() > cached.scannedAt
-			? unlint(`stale: ${repository} was scanned before eslint/index.js changed; run ${command}`, repository)
-			: scanCell(cached)
+		return cached.config === config
+			? scanCell(cached)
+			: unlint(`stale: ${repository} was scanned before eslint/index.js changed; run ${command}`, repository)
 	}
 }
 
