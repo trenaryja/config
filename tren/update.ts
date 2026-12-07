@@ -132,6 +132,7 @@ const updatePass = async (
 			apply(jsonObject.parse(await readJson(join(root, manifest))))
 			continue
 		}
+		const original = await Bun.file(join(root, manifest)).text()
 		await editJson(root, manifest, apply).run()
 		/** without it, bun resolves the rewritten `^` range to a release younger than the one picked */
 		const ageFlag = ['--minimum-release-age', String(Math.floor(age / 1000))]
@@ -139,7 +140,12 @@ const updatePass = async (
 			cwd: join(root, dirname(manifest)),
 			stdout: 2,
 		})
-		if (code) throw new Error(`bun install in ${dirname(manifest)} exited ${code}; its output is above`)
+		if (code) {
+			await Bun.write(join(root, manifest), original)
+			throw new Error(
+				`bun install in ${dirname(manifest)} exited ${code}, so ${manifest} is restored; its output is above. A "failed to resolve" there is usually a dependency the update pins exactly that is younger than minimumReleaseAge: rerun once it ages, or pass --ignore-release-age`,
+			)
+		}
 	}
 	return { findings, held, plans, applied, skipped }
 }
