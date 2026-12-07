@@ -182,6 +182,14 @@ const typeScriptRules = /** @satisfies {Rules} */ ({
 	], // escape hatch with a reason; banned, reaching it takes an eslint-disable
 	'@typescript-eslint/class-literal-property-style': ['error', 'getters'],
 	'@typescript-eslint/consistent-type-assertions': ['error', { assertionStyle: 'never' }], // `as const` and `satisfies` stay allowed
+	'no-restricted-syntax': [
+		'error',
+		{
+			selector:
+				"CallExpression[callee.name='narrow'] > TSTypeParameterInstantiation > :matches(TSUnknownKeyword, TSAnyKeyword):first-child",
+			message: 'narrow from unknown or any is a cast by another name: parse or guard the value instead',
+		},
+	], // a type-level refusal breaks generic callers (TS2345), so the lint holds this line
 	'@typescript-eslint/no-deprecated': [
 		'error',
 		{
