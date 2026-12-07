@@ -4,6 +4,7 @@ import * as R from 'remeda'
 import { diagnose, DOCTOR_KINDS, type Finding, kindOf, location, REMOTE } from '../tren/doctor.ts'
 import { ESLINT_FILES, presetOf } from '../tren/presets.ts'
 import { messageOf, readManifest, readText } from '../tren/repo.ts'
+import { npmRegistry, type Registry } from '../tren/versions.ts'
 import { eachRepo, findConsumers, findPackageRepos, GIT, manifests } from './discover.ts'
 import { lintCells, scannedAt } from './lint.ts'
 import { block, detailsOf, formatTable, type Table, type View } from './table.ts'
@@ -81,7 +82,7 @@ const remoteRuns = new Map<string, Promise<Finding[]>>()
 const remoteFindings = (repository: string) => {
 	const run =
 		remoteRuns.get(repository) ??
-		diagnose(join(GIT, repository), REMOTE_CHECKS).catch((error: unknown): Finding[] => [
+		diagnose(join(GIT, repository), { checks: REMOTE_CHECKS }).catch((error: unknown): Finding[] => [
 			{
 				check: 'vercel-env',
 				path: '.vercel',
@@ -92,9 +93,9 @@ const remoteFindings = (repository: string) => {
 	return run
 }
 
-const repoRows = async (repository: string, lint: Cell) => {
+const repoRows = async (repository: string, lint: Cell, registry: Registry) => {
 	const root = join(GIT, repository)
-	const [local, remote] = await Promise.all([diagnose(root), remoteFindings(repository)])
+	const [local, remote] = await Promise.all([diagnose(root, { registry }), remoteFindings(repository)])
 	const findings = [...local, ...remote]
 	const directories = manifests(repository).map(dirname).toSorted()
 	const ownerOf = (path: string) =>
@@ -153,7 +154,8 @@ const errorRow = (repo: string, message: string): Row => {
 	return { repo, dir: '.', role: 'single', preset: 'none', cells: R.fromKeys(KINDS, () => cell) }
 }
 
-export const audit = async () => {
+/** `registry`: pass one to reuse npm answers across audits, as the dashboard does between loads */
+export const audit = async (registry = npmRegistry()) => {
 	const [repos, consumers] = await Promise.all([findPackageRepos(), findConsumers()])
 	const stamp = scannedAt()
 	if (stamp?.getTime() !== remoteStamp) {
@@ -162,7 +164,9 @@ export const audit = async () => {
 	}
 	const lintFor = await lintCells(consumers)
 	const rows = await eachRepo(repos, (repository) =>
-		repoRows(repository, lintFor(repository)).catch((error: unknown) => [errorRow(repository, messageOf(error))]),
+		repoRows(repository, lintFor(repository), registry).catch((error: unknown) => [
+			errorRow(repository, messageOf(error)),
+		]),
 	)
 	return rows.flat()
 }

@@ -9,20 +9,51 @@ const latestSchema = z.object({
 	version: z.string(),
 	deprecated: z.string().optional(),
 })
-type Latest = z.infer<typeof latestSchema>
+/** npm answers a burst with 429 and a Retry-After; a fleet audit asks for hundreds of packages at once */
+const IN_FLIGHT = 16
+const RETRIES = 4
+
+/** fetch, at most IN_FLIGHT at once, waiting out a 429 as npm asks */
+const throttled = () => {
+	let active = 0
+	const waiting: (() => void)[] = []
+	return async (url: string) => {
+		if (active >= IN_FLIGHT)
+			await new Promise<void>((resume) => {
+				waiting.push(resume)
+			})
+		active++
+		try {
+			for (let attempt = 0; ; attempt++) {
+				const response = await fetch(url)
+				if (response.status !== 429 || attempt === RETRIES) return response
+				await Bun.sleep(Number(response.headers.get('retry-after') ?? 2 ** attempt) * 1000)
+			}
+		} finally {
+			active--
+			waiting.shift()?.()
+		}
+	}
+}
+
 /** undefined for a package the registry doesn't know (private, git); rejects when the registry can't answer */
-const fetchLatest = async (name: string) => {
-	const response = await fetch(`https://registry.npmjs.org/${name}/latest`)
+const fetchLatest = async (get: (url: string) => Promise<Response>, name: string) => {
+	const response = await get(`https://registry.npmjs.org/${name}/latest`)
 	if (response.status === 404) return
 	if (!response.ok) throw new Error(`registry answered ${response.status}`)
 	return latestSchema.parse(await response.json())
 }
 
-/** Each name fetched once per call to `behindFindings`, however many manifests list it */
+/** Each name fetched once per registry, however many manifests or repos list it; a failure is forgotten, so the next ask retries it */
 const memo = <Value>(fetcher: (name: string) => Promise<Value>) => {
 	const fetched = new Map<string, Promise<Value>>()
 	return (name: string) => {
-		const pending = fetched.get(name) ?? fetcher(name)
+		const pending =
+			fetched.get(name) ??
+			fetcher(name).catch((error: unknown) => {
+				fetched.delete(name)
+				throw error
+			})
 		fetched.set(name, pending)
 		return pending
 	}
@@ -38,8 +69,8 @@ const packumentSchema = z.object({
 })
 type Packument = z.infer<typeof packumentSchema>
 /** the full packument: the abbreviated one npm installs from carries no publish times */
-const fetchPackument = async (name: string) => {
-	const response = await fetch(`https://registry.npmjs.org/${name}`)
+const fetchPackument = async (get: (url: string) => Promise<Response>, name: string) => {
+	const response = await get(`https://registry.npmjs.org/${name}`)
 	if (!response.ok) throw new Error(`registry answered ${response.status}`)
 	return packumentSchema.parse(await response.json())
 }
@@ -66,6 +97,16 @@ const parseAge = (age: string) => {
 	if (!count) throw new Error(`minimumReleaseAge "${age}" isn't <n> minutes|hours|days|weeks`)
 	return Number(count) * MS_PER[z.enum(['minute', 'hour', 'day', 'week']).parse(unit)]
 }
+
+/** a cache of npm answers for one run; mutable, so its owner decides how long it lives */
+export const npmRegistry = () => {
+	const get = throttled()
+	return {
+		latest: memo((name: string) => fetchLatest(get, name)),
+		packument: memo((name: string) => fetchPackument(get, name)),
+	}
+}
+export type Registry = ReturnType<typeof npmRegistry>
 
 const renovateSchema = z.object({
 	minimumReleaseAge: z.string().nullable().optional(),
@@ -113,7 +154,7 @@ const behindIn = async (
 	root: string,
 	manifest: string,
 	{ rules, age }: Awaited<ReturnType<typeof renovatePolicy>>,
-	registry: { latest: (name: string) => Promise<Latest | undefined>; packument: (name: string) => Promise<Packument> },
+	registry: Registry,
 ) => {
 	/** `releases`: every version current could move to, oldest first, `latest` the last */
 	type Behind = Found & { dep: string; versions: { current: string; latest: string }; releases: string[] }
@@ -223,10 +264,14 @@ const behindIn = async (
 /**
  * - `unknown` = deps the check cannot judge (not installed, registry down); callers fail on them
  * - a release younger than Renovate's minimumReleaseAge isn't one to move to; `ignoreReleaseAge` counts it anyway
+ * - pass one `registry` across repos to fetch each package once per run
  */
-export const behindFindings = async (root: string, manifests: readonly string[], { ignoreReleaseAge = false } = {}) => {
+export const behindFindings = async (
+	root: string,
+	manifests: readonly string[],
+	{ ignoreReleaseAge = false, registry = npmRegistry() } = {},
+) => {
 	const policy = await renovatePolicy(root)
-	const registry = { latest: memo(fetchLatest), packument: memo(fetchPackument) }
 	const found = await Promise.all(
 		manifests.map((manifest) => behindIn(root, manifest, ignoreReleaseAge ? { ...policy, age: 0 } : policy, registry)),
 	)

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import ts from 'typescript'
 import { z } from 'zod'
+import type { Registry } from './versions.ts'
 
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -73,7 +74,7 @@ export const readManifest = async (path: string) => {
 	return parsed.data
 }
 
-export type Ctx = { root: string; files: readonly string[]; manifests: readonly string[] }
+export type Ctx = { root: string; files: readonly string[]; manifests: readonly string[]; registry?: Registry }
 
 export const CODE = /\.[cm]?[jt]sx?$/
 

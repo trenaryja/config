@@ -1,5 +1,6 @@
 import { defineCommand, runCli } from '../cli/index.ts'
 import { messageOf } from '../tren/repo.ts'
+import { npmRegistry } from '../tren/versions.ts'
 import { audit, formatText } from './audit.ts'
 import { ci } from './ci.ts'
 import { doctor } from './doctor.ts'
@@ -46,7 +47,7 @@ await runCli('bun fleet', {
 		summary: 'every package against the canonical pattern',
 		returns: 'the audit table',
 		input: {},
-		run: audit,
+		run: () => audit(),
 		text: formatText,
 	}),
 	git: defineCommand({
@@ -63,6 +64,13 @@ await runCli('bun fleet', {
 		summary: 'the dashboard, on a random localhost port; every load re-audits',
 		input: {},
 		run: () => {
+			/** a release's age is judged in days, so npm answers a quarter hour old change nothing; a fresh fetch per load drew npm's 429s */
+			const REGISTRY_TTL = 15 * 60_000
+			let registry = { cache: npmRegistry(), since: Date.now() }
+			const cached = () => {
+				if (Date.now() - registry.since > REGISTRY_TTL) registry = { cache: npmRegistry(), since: Date.now() }
+				return registry.cache
+			}
 			const server = Bun.serve({
 				hostname: '127.0.0.1',
 				port: 0,
@@ -70,7 +78,7 @@ await runCli('bun fleet', {
 					'/': page,
 					'/board': async () =>
 						new Response(
-							formatBoard(await audit(), await gitAudit(), { scanning, scanError, scannedAt: scannedAt() }),
+							formatBoard(await audit(cached()), await gitAudit(), { scanning, scanError, scannedAt: scannedAt() }),
 							{
 								headers: { 'content-type': 'text/html' },
 							},

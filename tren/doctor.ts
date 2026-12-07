@@ -27,7 +27,7 @@ import {
 import { repoRoot } from './run.ts'
 import { scriptFindings } from './scripts.ts'
 import { vercelFindings } from './vercel.ts'
-import { behindFindings } from './versions.ts'
+import { behindFindings, type Registry } from './versions.ts'
 
 /** `check` is a doctor check id or, for a fleet lint hit, the rule */
 export type Finding<Id extends string = string> = {
@@ -183,8 +183,8 @@ const REGISTRY = [
 		})),
 	),
 	entry('compiler', 'none', 'package', eachManifest(compilerFindings)),
-	entry('deps-latest', 'registry', 'deps', async ({ root, manifests }) => {
-		const { behind, unknown, holds, deprecated } = await behindFindings(root, manifests)
+	entry('deps-latest', 'registry', 'deps', async ({ root, manifests, registry }) => {
+		const { behind, unknown, holds, deprecated } = await behindFindings(root, manifests, { registry })
 		return [...behind, ...holds, ...deprecated, ...unknown]
 	}),
 	entry('disables', 'none', 'eslint', async (ctx) =>
@@ -282,10 +282,14 @@ const OFFLINE = idsWhere((needs) => needs === 'none')
 const NETWORK = idsWhere((needs) => needs !== 'none')
 export const REMOTE = idsWhere((needs) => needs === 'vercel')
 
-export const diagnose = async (root: string, checks: ReadonlySet<Check> = new Set(LOCAL)) => {
+/** `registry`: one npm cache shared across the repos of a run */
+export const diagnose = async (
+	root: string,
+	{ checks = new Set(LOCAL), registry }: { checks?: ReadonlySet<Check>; registry?: Registry } = {},
+) => {
 	const files = trackedFiles(root)
 	const { readable, broken } = await unreadable(root, manifestsIn(files))
-	const ctx = { root, files, manifests: readable }
+	const ctx = { root, files, manifests: readable, registry }
 	const found = await Promise.all(
 		REGISTRY.filter(({ id }) => checks.has(id)).map(async ({ id, run }) =>
 			(await run(ctx)).map((finding) => ({ check: id, ...finding })),
@@ -331,7 +335,7 @@ const apply = async (root: string, fixes: readonly Fix[]) => {
 
 export const failing = (findings: readonly Finding[]) => findings.some((finding) => !finding.hold)
 
-export const diagnoseOffline = (root: string) => diagnose(root, new Set(OFFLINE))
+export const diagnoseOffline = (root: string) => diagnose(root, { checks: new Set(OFFLINE) })
 
 export const fixOffline = async (root: string) =>
 	(await apply(root, fixesOf(await diagnoseOffline(root), true))).touched
@@ -417,12 +421,12 @@ export default defineCommand({
 		const checks = selectChecks(named, values)
 		const root = repoRoot()
 		const offline = Boolean(values.offline)
-		const found = await diagnose(root, checks)
+		const found = await diagnose(root, { checks })
 		const fixes = fixesOf(found, offline)
 		if (dryRun) return { root, fixes: fixes.map(({ files, install = false }) => ({ files, install })) }
 		const { touched, ran } = fix ? await apply(root, fixes) : { touched: [], ran: 0 }
 		await formatFiles(root, touched)
-		const findings = ran > 0 ? await diagnose(root, checks) : found
+		const findings = ran > 0 ? await diagnose(root, { checks }) : found
 		return { root, findings: shown(findings, values.holds).map(toJson), failing: failing(findings) }
 	},
 	text: (result) =>

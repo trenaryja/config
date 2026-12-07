@@ -15,6 +15,7 @@ import {
 	toJson,
 } from '../tren/doctor.ts'
 import { messageOf } from '../tren/repo.ts'
+import { npmRegistry } from '../tren/versions.ts'
 import { eachRepo, findConsumers, GIT } from './discover.ts'
 
 /** one repo that cannot be read is reported and fails the run, but never hides the others */
@@ -29,6 +30,7 @@ export const doctor = defineCommand({
 	run: async ({ names, ...values }) => {
 		const [named, repositories] = R.partition(names, (name) => R.isIncludedIn(name, CHECKS))
 		const checks = selectChecks(named, values)
+		const registry = npmRegistry()
 		const results = await eachRepo(
 			repositories.length > 0 ? repositories : await findConsumers(),
 			async (repository) => {
@@ -36,7 +38,7 @@ export const doctor = defineCommand({
 				try {
 					if (!existsSync(root))
 						throw new Error(`${root} doesn't exist: name a repo under ${GIT} or pass an absolute path`)
-					return { root, findings: await diagnose(root, checks), unreadable: false }
+					return { root, findings: await diagnose(root, { checks, registry }), unreadable: false }
 				} catch (error) {
 					console.error(`${repository}: ${messageOf(error)}`)
 					return { root, findings: [], unreadable: true }
