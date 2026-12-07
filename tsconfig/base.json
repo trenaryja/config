@@ -1,6 +1,7 @@
 {
 	"$schema": "https://json.schemastore.org/tsconfig",
 	// Anchored to `bun init` defaults. TS 7 always resolves as bundler with esModuleInterop, and defaults strict and resolveJsonModule on.
+	"include": ["${configDir}/**/*", "${configDir}/**/.well-known/**/*"], // `**/*` skips dot-dirs, and RFC 8615 serves /.well-known from a route folder of that name
 	"compilerOptions": {
 		"lib": ["ESNext"], // no DOM globals in base — dom adds them back
 		"target": "ESNext", // TS 7 defaults to ES2025, and Vite reads this for class-field emit

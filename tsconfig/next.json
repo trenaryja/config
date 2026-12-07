@@ -4,5 +4,10 @@
 	"compilerOptions": {
 		"plugins": [{ "name": "next" }]
 	},
-	"include": ["${configDir}/**/*", "${configDir}/.next/types/**/*.ts", "${configDir}/.next/dev/types/**/*.ts"] // `**/*` skips dot-dirs
+	"include": [
+		"${configDir}/**/*",
+		"${configDir}/**/.well-known/**/*", // restated from base: a child's include replaces it
+		"${configDir}/.next/types/**/*.ts",
+		"${configDir}/.next/dev/types/**/*.ts"
+	]
 }
