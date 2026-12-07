@@ -36,7 +36,7 @@ const reasonOf = (source: ts.SourceFile, node: ts.Node) => {
 	const above = (ts.getLeadingCommentRanges(text, node.pos) ?? [])
 		.filter((range) => !text.slice(text.lastIndexOf('\n', range.pos) + 1, range.pos).trim())
 		.map((range) => text.slice(range.pos, range.end))
-	const start = node.getStart(source)
+	const start = Math.max(node.getStart(source), text.lastIndexOf('\n', node.end - 1) + 1) // only the last line: a multi-line node's inner comments (JSDoc `@type`) are not its reason
 	const lineEnd = text.indexOf('\n', node.end)
 	const scanner = ts.createScanner(ts.ScriptTarget.Latest, false)
 	scanner.setText(text, start, (lineEnd === -1 ? text.length : lineEnd) - start)
@@ -123,10 +123,15 @@ const isCanonicalImport = (node: ts.Statement) =>
 	node.moduleSpecifier.text === `${self.name}/eslint` &&
 	node.importClause?.getText() === '{ defineConfig }'
 
+/** a statement the exported config may read, which overrides nothing alone: a `const`, or an import that doesn't bind `defineConfig` */
+const isHelper = (node: ts.Statement) =>
+	ts.isVariableStatement(node) ||
+	(ts.isImportDeclaration(node) && !/\bdefineConfig\b/.test(node.importClause?.getText() ?? ''))
+
 const eslintMessages = (raw: string) => {
 	const source = ts.createSourceFile('eslint.config.ts', raw, ts.ScriptTarget.Latest, true)
 	return source.statements.flatMap((node) => {
-		if (isCanonicalImport(node)) return []
+		if (isCanonicalImport(node) || isHelper(node)) return []
 		const call = ts.isExportAssignment(node) && ts.isCallExpression(node.expression) ? node.expression : undefined
 		return (
 			call?.expression.getText() === 'defineConfig'
