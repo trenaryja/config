@@ -3,7 +3,7 @@
 	"extends": ["config:best-practices", "group:allNonMajor"],
 	"ignorePresets": [":pinDevDependencies"],
 	"labels": ["dependencies"],
-	"schedule": ["* 4-7 * * 1"],
+	"schedule": ["* * * * 0,1"], // Mend runs a repo with no merged Renovate PR about once a day, which a 4 h weekly window almost never meets
 	"minimumReleaseAge": "3 days",
 	"packageRules": [
 		{
