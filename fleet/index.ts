@@ -1,7 +1,7 @@
 import { defineCommand, runCli } from '../cli/index.ts'
 import { messageOf } from '../tren/repo.ts'
 import { npmRegistry } from '../tren/versions.ts'
-import { audit, formatText } from './audit.ts'
+import { audit, formatText, holdsDetail } from './audit.ts'
 import { ci } from './ci.ts'
 import { doctor } from './doctor.ts'
 import { formatGit, gitAudit } from './git.ts'
@@ -49,6 +49,14 @@ await runCli('bun fleet', {
 		input: {},
 		run: () => audit(),
 		text: formatText,
+	}),
+	holds: defineCommand({
+		summary:
+			"every hold in the fleet: a release prints them so a generic one is ported into config's presets before it ships",
+		returns: 'the holds, one per line',
+		input: {},
+		run: async () => holdsDetail(await audit()),
+		text: ({ title, lines }) => [title, ...lines.map((line) => `  ${line.text}`)].join('\n'),
 	}),
 	git: defineCommand({
 		summary: 'every repo under ~/Git: unpushed work, stale clones, unlinked branches',

@@ -84,7 +84,8 @@
 		"hooks": {
 			"before:init": [
 				"bun run ci",
-				"bun fleet ci"
+				"bun fleet ci",
+				"bun fleet holds"
 			]
 		}
 	},
