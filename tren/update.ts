@@ -81,7 +81,7 @@ const updatePass = async (
 ) => {
 	const named = (finding: { dep: string }) => positionals.length === 0 || positionals.includes(finding.dep)
 	const manifests = manifestsIn(trackedFiles(root))
-	const { behind: all, unknown } = await behindFindings(root, manifests, { ignoreReleaseAge })
+	const { behind: all, unknown, age } = await behindFindings(root, manifests, { ignoreReleaseAge })
 	if (unknown.some(named))
 		throw new Error(
 			`cannot tell what is outdated:\n${unknown
@@ -133,8 +133,12 @@ const updatePass = async (
 			continue
 		}
 		await editJson(root, manifest, apply).run()
-		const age = ignoreReleaseAge ? ['--minimum-release-age', '0'] : []
-		const code = await run(['bun', 'install', ...age, ...install], { cwd: join(root, dirname(manifest)), stdout: 2 })
+		/** without it, bun resolves the rewritten `^` range to a release younger than the one picked */
+		const ageFlag = ['--minimum-release-age', String(Math.floor(age / 1000))]
+		const code = await run(['bun', 'install', ...ageFlag, ...install], {
+			cwd: join(root, dirname(manifest)),
+			stdout: 2,
+		})
 		if (code) throw new Error(`bun install in ${dirname(manifest)} exited ${code}; its output is above`)
 	}
 	return { findings, held, plans, applied, skipped }
@@ -155,11 +159,11 @@ export default defineCommand({
 			.boolean()
 			.optional()
 			.describe(
-				"take releases younger than Renovate's minimumReleaseAge, e.g. a fix out today; lifts bunfig's minimumReleaseAge for the install too",
+				"take releases younger than Renovate's minimumReleaseAge, e.g. a fix out today, in the picks and in each bun install",
 			),
 	},
 	description: `Minors and patches by default; a major is listed until --latest takes it. Naming deps narrows either mode to them.
-Moves only to releases at least Renovate's minimumReleaseAge old (the repo's renovate.json, else config's preset), as Renovate does.
+Moves only to releases at least Renovate's minimumReleaseAge old (the repo's renovate.json, else config's preset), as Renovate does; each bun install resolves under the same age.
 Skips every dep doctor holds back — engines or a described Renovate allowedVersions keeps it — and prints why.
 Repeats until a round moves nothing, so a hold that the round's own updates clear (react before react-dom) doesn't need a second run.
 A flag after -- goes to each bun install; give a valued one as --flag=value, or its value reads as a dep.`,

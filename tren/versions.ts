@@ -271,11 +271,11 @@ export const behindFindings = async (
 	manifests: readonly string[],
 	{ ignoreReleaseAge = false, registry = npmRegistry() } = {},
 ) => {
-	const policy = await renovatePolicy(root)
-	const found = await Promise.all(
-		manifests.map((manifest) => behindIn(root, manifest, ignoreReleaseAge ? { ...policy, age: 0 } : policy, registry)),
-	)
+	const stated = await renovatePolicy(root)
+	const policy = ignoreReleaseAge ? { ...stated, age: 0 } : stated
+	const found = await Promise.all(manifests.map((manifest) => behindIn(root, manifest, policy, registry)))
 	return {
+		age: policy.age,
 		behind: found.flatMap((result) => result.behind),
 		unknown: found.flatMap((result) => result.unknown),
 		holds: R.uniqueBy(
