@@ -1,7 +1,17 @@
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import * as R from 'remeda'
-import { captures, CODE, type Ctx, editScripts, findUp, type Manifest, setScript, within } from './repo.ts'
+import {
+	captures,
+	CODE,
+	type Ctx,
+	editScripts,
+	findUp,
+	type Manifest,
+	readManifest,
+	setScript,
+	within,
+} from './repo.ts'
 
 const BUILD = /\b(?:next|vite|ray|turbo run) build\b|\btsdown\b/
 
@@ -44,8 +54,14 @@ const stepsOf = (script: string) =>
 const trenInstalled = (root: string, manifest: string) =>
 	Boolean(findUp(join(root, dirname(manifest)), 'node_modules/.bin/tren'))
 
-export const scriptFindings = ({ root, files }: Ctx, manifest: string, { scripts, bin }: Manifest) => {
+export const scriptFindings = async ({ root, files }: Ctx, manifest: string, { scripts, bin }: Manifest) => {
 	const isRoot = manifest === 'package.json'
+	/** a workspace root's chk skips its members' directories, so a member holding code is checked by its own chk or not at all */
+	const ownChkOnly =
+		!isRoot &&
+		((await readManifest(join(root, 'package.json'))).workspaces ?? []).some((glob) =>
+			within(glob.replace(/\/.*/, ''), manifest),
+		)
 	/** a Rust-only member answers to cargo, not eslint */
 	const linted = isRoot || files.some((file) => CODE.test(file) && within(dirname(manifest), file))
 	const ownTren = typeof bin === 'object' ? bin.tren : undefined
@@ -69,7 +85,9 @@ export const scriptFindings = ({ root, files }: Ctx, manifest: string, { scripts
 	const repaired = (name: keyof typeof TREN_STEPS) => [`tren ${name}`, ...ownSteps(name)].join(' && ')
 	return [
 		...R.keys(TREN_STEPS)
-			.filter((name) => (name === 'ci' ? isRoot : linted && (isRoot || scripts[name])))
+			.filter((name) =>
+				name === 'ci' ? isRoot : linted && (isRoot || (name === 'chk' && ownChkOnly) || scripts[name]),
+			)
 			.filter((name) => !callsTren(scripts[name] ?? '', name))
 			.map((name) => ({
 				message: `${name} ${JSON.stringify(scripts[name] ?? '')} never runs tren ${name}`,
