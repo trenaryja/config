@@ -89,6 +89,13 @@ const RULES: Rule[] = [
 		test: (text) => TODO.test(text) && !ANCHOR.test(text),
 	},
 	{
+		id: 'todo',
+		verdict: 'review',
+		scope: 'line',
+		blurb: 'TODO with a destination or trigger: held, so every repo counts its open TODOs.',
+		test: (text) => TODO.test(text) && ANCHOR.test(text),
+	},
+	{
 		id: 'restatement',
 		verdict: 'review',
 		scope: 'block',
