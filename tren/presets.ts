@@ -3,7 +3,7 @@ import * as R from 'remeda'
 import ts from 'typescript'
 import { z } from 'zod'
 import self from '../package.json' with { type: 'json' }
-import { bunIn, type Ctx, editJson, editText, jsonObject, type Manifest, readText } from './repo.ts'
+import { bunIn, type Ctx, editJson, editText, jsonObject, type Manifest, readText, within } from './repo.ts'
 
 const PRESETS = `${self.name}/tsconfig/`
 
@@ -40,10 +40,10 @@ const reasonOf = (source: ts.SourceFile, node: ts.Node) => {
 	const lineEnd = text.indexOf('\n', node.end)
 	const scanner = ts.createScanner(ts.ScriptTarget.Latest, false)
 	scanner.setText(text, start, (lineEnd === -1 ? text.length : lineEnd) - start)
-	const within: string[] = []
+	const inside: string[] = []
 	for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan())
-		if (isComment(kind)) within.push(scanner.getTokenText())
-	const reason = [...above, ...within].map((comment) => comment.replaceAll(/^\/\/|^\/\*+|\*\/$/g, '').trim()).join(' ')
+		if (isComment(kind)) inside.push(scanner.getTokenText())
+	const reason = [...above, ...inside].map((comment) => comment.replaceAll(/^\/\/|^\/\*+|\*\/$/g, '').trim()).join(' ')
 	return reason || undefined
 }
 
@@ -59,7 +59,27 @@ const propertiesOf = (node: ts.Node | undefined) =>
 			}))
 		: []
 
-const tsconfigMessages = (raw: string, isNodeHosted: boolean, isSelf: boolean) => {
+const WORKSPACE_PRESET = join(import.meta.dir, '../tsconfig/workspace.json')
+const excludeSchema = z.object({ exclude: z.array(z.string()).optional().catch(undefined) })
+const CONFIG_DIR = '${configDir}/'
+
+/** the workspace preset's exclude plus each member directory holding TypeScript that it misses, the directory read from `workspaces` up to its first wildcard: derived, so canonical rather than an override */
+const derivedExclude = async (workspaces: readonly string[], files: readonly string[]) => {
+	const preset =
+		excludeSchema.parse(ts.parseConfigFileTextToJson(WORKSPACE_PRESET, await readText(WORKSPACE_PRESET)).config)
+			.exclude ?? []
+	const excluded = preset.map((entry) => entry.replace(CONFIG_DIR, ''))
+	const members = R.unique(
+		workspaces.map((glob) => R.takeWhile(glob.split('/'), (segment) => !segment.includes('*')).join('/')),
+	).filter(
+		(dir) =>
+			excluded.every((parent) => parent !== dir && !within(parent, dir)) &&
+			files.some((file) => within(dir, file) && /\.[cm]?tsx?$/.test(file)),
+	)
+	return { preset, derived: [...preset, ...members.map((dir) => `${CONFIG_DIR}${dir}`)], members }
+}
+
+const tsconfigMessages = (raw: string, isNodeHosted: boolean, isSelf: boolean, exclude?: readonly string[]) => {
 	const parsed = ts.parseConfigFileTextToJson('tsconfig.json', raw)
 	if (parsed.error) return [{ message: ts.flattenDiagnosticMessageText(parsed.error.messageText, ' ') }]
 	const { extends: declared, $schema: _schema, compilerOptions, ...rest } = tsconfigSchema.parse(parsed.config)
@@ -86,9 +106,16 @@ const tsconfigMessages = (raw: string, isNodeHosted: boolean, isSelf: boolean) =
 		...R.entries(compilerOptions)
 			.filter((option) => !isRuntimeAlias(option))
 			.map(([key, value]) => override(options, key, `compilerOptions.${key}`, value)),
-		...R.entries(rest).map(([key, value]) => override(top, key, key, value)),
+		...R.entries(rest)
+			.filter(([key, value]) => key !== 'exclude' || !exclude || !isSameSet(value, exclude))
+			.map(([key, value]) => override(top, key, key, value)),
 	]
 }
+
+const isSameSet = (value: unknown, expected: readonly string[]) =>
+	R.isArray(value) &&
+	value.length === expected.length &&
+	new Set(value).symmetricDifference(new Set(expected)).size === 0
 
 const isCanonicalImport = (node: ts.Statement) =>
 	ts.isImportDeclaration(node) &&
@@ -150,9 +177,24 @@ export const tsconfigFindings = async ({ root, files }: Ctx, manifestPath: strin
 	const path = placeOf(manifestPath).at('tsconfig.json')
 	if (!files.includes(path)) return []
 	const isNodeHosted = Boolean(manifest.engines.vscode ?? manifest.dependencies['@raycast/api'])
-	return tsconfigMessages(await readText(join(root, path)), isNodeHosted, manifest.name === self.name).map(
-		(finding) => ({ ...finding, path }),
-	)
+	const raw = await readText(join(root, path))
+	const { preset, derived, members } =
+		manifest.workspaces && presetOf(raw) === 'workspace'
+			? await derivedExclude(manifest.workspaces, files)
+			: { preset: [], derived: [], members: [] }
+	const current = new Set(excludeSchema.parse(ts.parseConfigFileTextToJson(path, raw).config).exclude ?? preset)
+	const missing = members.filter((dir) => !current.has(`${CONFIG_DIR}${dir}`))
+	return [
+		...tsconfigMessages(raw, isNodeHosted, manifest.name === self.name, members.length > 0 ? derived : undefined),
+		...(missing.length > 0
+			? [
+					{
+						message: `exclude misses workspace members ${missing.join(', ')}, so the root tsc checks them under its own settings`,
+						fix: editJson(root, path, (json) => (json.exclude = derived)),
+					},
+				]
+			: []),
+	].map((finding) => ({ ...finding, path }))
 }
 
 export const eslintConfigFindings = async ({ root, files }: Ctx, manifestPath: string) => {
