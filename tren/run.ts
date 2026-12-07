@@ -98,15 +98,15 @@ export const fmt = async (...flags: readonly string[]) => {
 /** One child process's exit, labeled for a reader */
 export type Step = { step: string; code: number }
 
-/** Each command in turn, its output streamed, until one fails, or through all of them with `keepGoing` */
+/** Each command in turn, its output streamed, until one fails, or through all of them with `keepGoing`; `env` reaches every command */
 export const runSteps = async (
 	commands: readonly (readonly [step: string, cmd: readonly string[]])[],
 	{ dataOnly }: Context,
-	keepGoing = false,
+	{ keepGoing = false, env = {} }: { keepGoing?: boolean; env?: Record<string, string> } = {},
 ) => {
 	const steps: Step[] = []
 	for (const [step, cmd] of commands) {
-		const code = await run(cmd, { stdout: dataOnly ? 2 : 'inherit' })
+		const code = await run(cmd, { stdout: dataOnly ? 2 : 'inherit', env })
 		steps.push({ step, code })
 		if (code && !keepGoing) break
 	}

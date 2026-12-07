@@ -37,7 +37,7 @@ export const runChecks = async (args: readonly string[], context: Context) => {
 			['eslint', await eslint(args, '--max-warnings=0')],
 		],
 		context,
-		true,
+		{ keepGoing: true },
 	)
 }
 

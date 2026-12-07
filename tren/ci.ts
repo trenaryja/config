@@ -6,6 +6,9 @@ import { eslintArgs, manifest, repoRoot, runSteps, stepsResult } from './run.ts'
 /** `bun test` exits 1 when it finds no tests */
 const TEST_FILE = /(?:\.|_)(?:test|spec)\.[cm]?[jt]sx?$/
 
+/** env.ts would demand runtime secrets CI never holds, on GitHub or locally */
+const steps = { env: { SKIP_ENV_VALIDATION: '1' } }
+
 export default defineCommand({
 	summary: "the repo's chk script, then its build script, then bun test when it has tests",
 	...stepsResult,
@@ -14,7 +17,7 @@ export default defineCommand({
 		repoRoot()
 		const { scripts } = await manifest()
 		const checks = scripts.chk
-			? await runSteps([['bun run chk', ['bun', 'run', 'chk', ...args]]], context)
+			? await runSteps([['bun run chk', ['bun', 'run', 'chk', ...args]]], context, steps)
 			: await runChecks(args, context)
 		if (stepsResult.failed(checks)) return checks
 		return [
@@ -28,6 +31,7 @@ export default defineCommand({
 						: []),
 				],
 				context,
+				steps,
 			)),
 		]
 	},
