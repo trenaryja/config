@@ -286,10 +286,10 @@ const jsxRules = /** @satisfies {Rules} */ ({
 		'error',
 		{ handlers: ['onClick', 'onMouseDown', 'onMouseUp', 'onKeyPress', 'onKeyDown', 'onKeyUp'] },
 	],
-	// ARIA's grid pattern on a native table (recommended allows it, strict doesn't); a click-to-play <pre> keeps its text rendering
+	// ARIA's grid pattern on a native table (recommended allows it, strict doesn't); ARIA in HTML allows radiogroup on fieldset; a click-to-play <pre> keeps its text rendering
 	'jsx-a11y-x/no-noninteractive-element-to-interactive-role': [
 		'error',
-		{ table: ['grid'], td: ['gridcell'], pre: ['button'] },
+		{ table: ['grid'], td: ['gridcell'], fieldset: ['radiogroup'], pre: ['button'] },
 	],
 	'jsx-a11y-x/no-noninteractive-tabindex': ['error', { tags: ['div'] }], // daisyUI's focus collapse is a tabbable <div>; ARIA has no role for "expands on focus"
 })
