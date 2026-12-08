@@ -74,7 +74,14 @@ export const readManifest = async (path: string) => {
 	return parsed.data
 }
 
-export type Ctx = { root: string; files: readonly string[]; manifests: readonly string[]; registry?: Registry }
+/** `ignoreReleaseAge`: a release younger than Renovate's minimumReleaseAge counts as behind, not waiting */
+export type Ctx = {
+	root: string
+	files: readonly string[]
+	manifests: readonly string[]
+	registry?: Registry
+	ignoreReleaseAge?: boolean
+}
 
 export const CODE = /\.[cm]?[jt]sx?$/
 

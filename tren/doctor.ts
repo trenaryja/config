@@ -189,8 +189,11 @@ const REGISTRY = [
 	),
 	entry('compiler', 'none', 'package', eachManifest(compilerFindings)),
 	entry('default-imports', 'none', 'deps', defaultImportFindings),
-	entry('deps-latest', 'registry', 'deps', async ({ root, manifests, registry }) => {
-		const { behind, unknown, holds, deprecated, waiting } = await behindFindings(root, manifests, { registry })
+	entry('deps-latest', 'registry', 'deps', async ({ root, manifests, registry, ignoreReleaseAge }) => {
+		const { behind, unknown, holds, deprecated, waiting } = await behindFindings(root, manifests, {
+			registry,
+			ignoreReleaseAge,
+		})
 		return [...behind, ...holds, ...deprecated, ...unknown, ...waiting]
 	}),
 	entry('disables', 'none', 'eslint', async (ctx) =>
@@ -294,11 +297,15 @@ export const REMOTE = idsWhere((needs) => needs === 'vercel')
 /** `registry`: one npm cache shared across the repos of a run */
 export const diagnose = async (
 	root: string,
-	{ checks = new Set(LOCAL), registry }: { checks?: ReadonlySet<Check>; registry?: Registry } = {},
+	{
+		checks = new Set(LOCAL),
+		registry,
+		ignoreReleaseAge,
+	}: { checks?: ReadonlySet<Check>; registry?: Registry; ignoreReleaseAge?: boolean } = {},
 ) => {
 	const files = trackedFiles(root)
 	const { readable, broken } = await unreadable(root, manifestsIn(files))
-	const ctx = { root, files, manifests: readable, registry }
+	const ctx = { root, files, manifests: readable, registry, ignoreReleaseAge }
 	const found = await Promise.all(
 		REGISTRY.filter(({ id }) => checks.has(id)).map(async ({ id, run }) =>
 			(await run(ctx)).map((finding) => ({ check: id, ...finding })),
@@ -423,19 +430,25 @@ export default defineCommand({
 			.boolean()
 			.optional()
 			.describe('with --fix, print what each repair would touch and write nothing; exits 0'),
+		ignoreReleaseAge: z
+			.boolean()
+			.optional()
+			.describe(
+				"a release younger than Renovate's minimumReleaseAge fails as behind instead of waiting: a package that pins a dep exactly runs this before it publishes, so the release doesn't ship one a day short of the next",
+			),
 	},
 	description: DETAILS,
-	run: async ({ checks: named, dryRun, fix, ...values }) => {
+	run: async ({ checks: named, dryRun, fix, ignoreReleaseAge, ...values }) => {
 		if (dryRun && !fix) throw new Refusal('invalid_input', '--dry-run previews --fix', 'add --fix')
 		const checks = selectChecks(named, values)
 		const root = repoRoot()
 		const offline = Boolean(values.offline)
-		const found = await diagnose(root, { checks })
+		const found = await diagnose(root, { checks, ignoreReleaseAge })
 		const fixes = fixesOf(found, offline)
 		if (dryRun) return { root, fixes: fixes.map(({ files, install = false }) => ({ files, install })) }
 		const { touched, ran } = fix ? await apply(root, fixes) : { touched: [], ran: 0 }
 		await formatFiles(root, touched)
-		const findings = ran > 0 ? await diagnose(root, { checks }) : found
+		const findings = ran > 0 ? await diagnose(root, { checks, ignoreReleaseAge }) : found
 		return { root, findings: shown(findings, values.holds).map(toJson), failing: failing(findings) }
 	},
 	text: (result) =>
