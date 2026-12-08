@@ -28,6 +28,7 @@ import {
 } from './repo.ts'
 import { repoRoot } from './run.ts'
 import { scriptFindings } from './scripts.ts'
+import { supportTriggerFindings } from './support.ts'
 import { vercelFindings } from './vercel.ts'
 import { behindFindings, type Registry } from './versions.ts'
 
@@ -243,6 +244,7 @@ const REGISTRY = [
 				: []),
 		]
 	}),
+	entry('support-triggers', 'registry', 'eslint', supportTriggerFindings),
 	entry('tsconfig', 'none', 'tsconfig', eachManifest(tsconfigFindings)),
 	entry('types-major', 'none', 'deps', eachManifest(typesMajorFindings)),
 	entry('unused', 'none', 'deps', unusedDeps),
@@ -370,7 +372,7 @@ export const SELECT_INPUT = {
 
 export const DETAILS = `Checks: ${CHECKS.join(', ')}. No check named runs them all, the remote ones only with --remote.
 
-A hold reports but passes. A deviation with a reason holds, one without fails: a disable takes -- why, a tsconfig or eslint.config override a comment above, inside or beside it. A Renovate hold whose description says 'drop once <pkg> admits <dep>@<version>' or 'drop once <pkg> ships past <version>' fails once npm, or Docker Hub for a docker rule, shows it happened. A release still inside minimumReleaseAge prints as wait and passes. Comment rules (cut fails, review holds):
+A hold reports but passes. A deviation with a reason holds, one without fails: a disable takes -- why, a tsconfig or eslint.config override a comment above, inside or beside it. A Renovate hold whose description says 'drop once <pkg> admits <dep>@<version>' or 'drop once <pkg> ships past <version>' fails once npm, or Docker Hub for a docker rule, shows it happened. A TODO saying 'once <browser> ships <mdn compat key>' (once safari_ios ships javascript.builtins.Temporal) fails once a released version of that browser supports it in full, per MDN's browser-compat-data. A release still inside minimumReleaseAge prints as wait and passes. Comment rules (cut fails, review holds):
 ${formatRules()}
 
 Skip a file's comments: comment-audit=off in .gitattributes.`
