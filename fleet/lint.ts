@@ -84,17 +84,30 @@ const treeRss = (root: number) => {
 
 type Batch = { cwd: string; files: readonly string[]; working: boolean; flags: readonly string[] }
 
-/** `undefined` = killed at the cap */
+/** `undefined` = killed at the cap, or out of heap */
 const runEslint = async ({ cwd, files, working, flags }: Batch) => {
 	const capKb = lintCapKb()
 	const eslintPath = findUp(cwd, 'node_modules/.bin/eslint')
 	if (!eslintPath) throw new Error(`${cwd}: no node_modules/.bin/eslint at or above it; run bun install there`)
 	/** consumers install from npm -> `working` swaps in this repo's eslint config; node, as consumers' eslint shebang runs: bun peaks 2.8GB where node peaks 1.6GB (health/apps/web) */
 	const swap = working ? ['--import', `${import.meta.dir}/swap-eslint.ts`] : []
-	const proc = Bun.spawn(['node', ...swap, eslintPath, '--format', 'json', '--no-warn-ignored', ...flags, ...files], {
-		cwd,
-		stderr: 'pipe',
-	})
+	const proc = Bun.spawn(
+		[
+			'node',
+			`--max-old-space-size=${Math.floor(capKb / 1024)}`,
+			...swap,
+			eslintPath,
+			'--format',
+			'json',
+			'--no-warn-ignored',
+			...flags,
+			...files,
+		],
+		{
+			cwd,
+			stderr: 'pipe',
+		},
+	)
 	const watch = { killed: false }
 	const watchdog = setInterval(() => {
 		const { kb, pids } = treeRss(proc.pid)
@@ -109,7 +122,8 @@ const runEslint = async ({ cwd, files, working, flags }: Batch) => {
 	}, 200)
 	const [stdout, stderr] = await Promise.all([proc.stdout.text(), proc.stderr.text()])
 	clearInterval(watchdog)
-	if (watch.killed) return
+	/** V8's own heap limit can trip below the cap: health's whole-repo run died at a 4 GB heap (2026-12-08), so a heap OOM splits too */
+	if (watch.killed || stderr.includes('JavaScript heap out of memory')) return
 	/** eslint exits 1 on lint errors, 2 when it crashed, and a crash prints no JSON */
 	const start = stdout.indexOf('[')
 	if (start === -1)
@@ -145,9 +159,13 @@ const lintRepository = async (repository: string, working: boolean, ...flags: re
 		const files = tracked
 			.filter((file) => CODE.test(file) && owner(file) === directory)
 			.map((file) => relative(directory, file))
-		const { results, unlinted } = files.length
-			? await lintSplit({ cwd, files, working, flags })
-			: { results: [], unlinted: [] }
+		/** one run per tsconfig project: a run holds every program its files touch, so health's whole-repo run peaked 5.3 GB in 121 s (2026-12-08) */
+		const projects = Object.values(R.groupBy(files, (file) => findUp(join(cwd, dirname(file)), 'tsconfig.json') ?? ''))
+		const runs = []
+		/** one at a time: the cap is per run, and parallel runs add up */
+		for (const project of projects) runs.push(await lintSplit({ cwd, files: project, working, flags }))
+		const results = runs.flatMap((run) => run.results)
+		const unlinted = runs.flatMap((run) => run.unlinted)
 		hits.push(
 			...results.flatMap((result) =>
 				[
