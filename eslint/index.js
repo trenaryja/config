@@ -135,6 +135,7 @@ const unicornRules = /** @satisfies {Rules} */ ({
 	'unicorn/filename-case': 'off', // components are PascalCase.tsx beside kebab-case modules
 	'unicorn/no-array-callback-reference': 'off', // point-free `.map(R.prop('id'))` is the house style
 	'unicorn/switch-case-braces': ['error', 'avoid'],
+	'unicorn/prefer-https': ['error', { ignore: [/^http:\/\/[^\/]+\.sock(?:\/|$)/v] }], // a fetch over a unix socket (`{ unix }`) names a `.sock` host and speaks plain HTTP
 	'unicorn/single-line-block-comment-style': 'off', // one-line JSDoc
 	'unicorn/no-asterisk-prefix-in-documentation-comments': 'off', // bulleted JSDoc
 	'unicorn/explicit-length-check': 'off', // implied `.length`
