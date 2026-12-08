@@ -26,10 +26,23 @@ const resolve = async (config: Linter.Config[], file: string) =>
 		),
 	)
 
+/** every preset carries a `name` or `plugins`; eslint/index.js's own rule blocks neither */
+const ownBlocks = (full: readonly Linter.Config[]) =>
+	full.filter((block) => block.rules && !block.name && !block.plugins)
+
+/** every rule eslint/index.js's own blocks turn off, each a choice the fleet's code can re-test */
+export const ownOffRules = () =>
+	R.unique(
+		ownBlocks(defineConfig()).flatMap((block) =>
+			R.entries(block.rules ?? {})
+				.filter(([, entry]) => !normalize(entry)[0])
+				.map(([ruleId]) => ruleId),
+		),
+	)
+
 export const redundant = async () => {
 	const full = defineConfig()
-	/** every preset carries a `name` or `plugins`; eslint/index.js's own rule blocks neither */
-	const ours = full.filter((block) => block.rules && !block.name && !block.plugins)
+	const ours = ownBlocks(full)
 	const plugins: Record<string, ESLint.Plugin> = R.mergeAll(full.map((block) => block.plugins ?? {}))
 	const defaults = (ruleId: string) => {
 		const slash = ruleId.lastIndexOf('/')

@@ -9,7 +9,7 @@ import { ESLINT_FILES } from '../tren/presets.ts'
 import { CODE, findUp, git, trackedFiles } from '../tren/repo.ts'
 import type { Cell } from './audit.ts'
 import { envNumber, findConsumers, GIT } from './discover.ts'
-import { redundant } from './redundant.ts'
+import { ownOffRules, redundant } from './redundant.ts'
 
 const CACHE = Bun.env.FLEET_LINT_CACHE ?? '/tmp/eslint-fleet-lint.json'
 const DIRECTIVE = '<directive>'
@@ -355,6 +355,27 @@ const reportText = ({ added, removed, unused, byRule, live }: Awaited<ReturnType
 		...byRule.map(({ rule, hits, repos }) => `  ${String(hits).padStart(3)}  ${rule}  (${repos.join(', ')})`),
 	].join('\n')
 
+/** every rule config turns off, run at error across the named consumers or every one: a rule with no hits costs nothing to turn back on */
+const off = async (repos: readonly string[]) => {
+	const rules = ownOffRules()
+	const consumers = repos.length ? repos : await findConsumers()
+	const flags = ['--rule', JSON.stringify(Object.fromEntries(rules.map((ruleId) => [ruleId, 'error'])))]
+	const hits = []
+	for (const repository of consumers) {
+		console.error(`  ${repository}`)
+		hits.push(
+			...(await lintRepository(repository, true, ...flags))
+				.filter((hit) => rules.includes(hit.check))
+				.map((hit) => ({ ...hit, repo: repository })),
+		)
+	}
+	const byRule = R.groupBy(hits, (hit) => hit.check)
+	return R.sortBy(
+		rules.map((ruleId) => ({ rule: ruleId, hits: byRule[ruleId] ?? [] })),
+		({ hits: found }) => found.length,
+	)
+}
+
 export const lint = {
 	scan: defineCommand({
 		summary: 'lint the named consumers, or every one, with the installed and the working config, and cache the hits',
@@ -390,6 +411,21 @@ export const lint = {
 				`## ${ruleId} — ${hits.length} violations with every inline disable ignored\n`,
 				...hits.map((hit) => `  ${hit.repo}/${location(hit)}\n      ${hit.message}`),
 			].join('\n'),
+	}),
+	off: defineCommand({
+		summary: "every rule config turns off, run at error across the named consumers or every one, with each one's hits",
+		returns: '[{ rule, hits }], fewest hits first',
+		input: { repos: z.array(z.string()).default([]).meta({ positional: true, placeholder: 'repo' }) },
+		run: ({ repos }) => off(repos),
+		text: (rules) =>
+			rules
+				.map(({ rule, hits }) =>
+					[
+						`${String(hits.length).padStart(4)}  ${rule}`,
+						...hits.slice(0, 3).map((hit) => `        ${hit.repo}/${location(hit)}  ${hit.message}`),
+					].join('\n'),
+				)
+				.join('\n'),
 	}),
 	redundant: defineCommand({
 		summary: 'config entries that resolve the same without them',
