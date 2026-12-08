@@ -71,6 +71,8 @@ export type Row = {
 	cells: Partial<Record<Kind, Cell>>
 	/** releases inside minimumReleaseAge: no cell shows them, since they ask nothing and clear by themselves */
 	waiting: Finding[]
+	/** holds a checked trigger ends: no cell shows them, since they ask nothing until it fires and fails them */
+	scheduled: Finding[]
 }
 
 const describeFinding = (finding: Finding) => `${location(finding)}: ${finding.message}`
@@ -98,7 +100,8 @@ const remoteFindings = (repository: string) => {
 const repoRows = async (repository: string, lint: Cell, registry: Registry) => {
 	const root = join(GIT, repository)
 	const [local, remote] = await Promise.all([diagnose(root, { registry }), remoteFindings(repository)])
-	const [waiting, findings] = R.partition([...local, ...remote], (finding) => finding.waiting === true)
+	const [waiting, rest] = R.partition([...local, ...remote], (finding) => finding.waiting === true)
+	const [scheduled, findings] = R.partition(rest, (finding) => finding.scheduled === true)
 	const directories = manifests(repository).map(dirname).toSorted()
 	const ownerOf = (path: string) =>
 		directories.findLast((directory) => directory !== '.' && path.startsWith(`${directory}/`)) ?? '.'
@@ -146,6 +149,7 @@ const repoRows = async (repository: string, lint: Cell, registry: Registry) => {
 				preset: tsconfig ? presetOf(tsconfig) : 'none',
 				cells: R.fromKeys(KINDS, (kind) => COMPUTE[kind](context)),
 				waiting: waiting.filter((finding) => ownerOf(finding.path) === directory),
+				scheduled: scheduled.filter((finding) => ownerOf(finding.path) === directory),
 			}
 		}),
 	)
@@ -154,7 +158,15 @@ const repoRows = async (repository: string, lint: Cell, registry: Registry) => {
 /** every column carries the failure, so no one of them can read as clean */
 const errorRow = (repo: string, message: string): Row => {
 	const cell: Cell = { path: 'package.json', residue: [{ check: 'audit', path: '.', message }], notes: [], raw: '' }
-	return { repo, dir: '.', role: 'single', preset: 'none', cells: R.fromKeys(KINDS, () => cell), waiting: [] }
+	return {
+		repo,
+		dir: '.',
+		role: 'single',
+		preset: 'none',
+		cells: R.fromKeys(KINDS, () => cell),
+		waiting: [],
+		scheduled: [],
+	}
 }
 
 /** `registry`: pass one to reuse npm answers across audits, as the dashboard does between loads */
@@ -195,6 +207,14 @@ export const waitingDetail = (rows: readonly Row[]) => {
 		row.waiting.map((finding) => ({ text: `${row.repo}/${describeFinding(finding)}`, tone: 'bg-base-300/40' })),
 	)
 	return { title: `${lines.length} updates waiting out minimumReleaseAge, taken by tren update once they age`, lines }
+}
+
+/** every hold a checked trigger ends, for the dashboard's scheduled count */
+export const scheduledDetail = (rows: readonly Row[]) => {
+	const lines = rows.flatMap((row) =>
+		row.scheduled.map((finding) => ({ text: `${row.repo}/${describeFinding(finding)}`, tone: 'bg-base-300/40' })),
+	)
+	return { title: `${lines.length} scheduled, each failing on its own once its trigger fires`, lines }
 }
 
 export const cleanCount = (rows: readonly Row[]) =>
@@ -258,5 +278,6 @@ export const formatText = (rows: readonly Row[]) =>
 		...formatTable(CANONICAL, rows),
 		`\n${cleanCount(rows)}/${rows.length} packages match the canonical pattern (* = holds, each a goal to remove)`,
 		...rows.flatMap((row) => detailsOf(CANONICAL, row).flatMap((detail) => block(detail.title, detail.lines))),
+		...R.pipe(scheduledDetail(rows), ({ title, lines }) => block(title, lines)),
 		...R.pipe(waitingDetail(rows), ({ title, lines }) => block(title, lines)),
 	].join('\n')

@@ -7,8 +7,9 @@ import { formatRules, isGenerated, scan } from './comments.ts'
 import { compilerFindings } from './compiler.ts'
 import { coverageFindings } from './coverage.ts'
 import { typesMajorFindings, unusedDeps } from './deps.ts'
-import { holdTriggerFindings } from './holds.ts'
+import { holdTriggerFindings, TRIGGER as RENOVATE_TRIGGER } from './holds.ts'
 import { defaultImportFindings } from './imports.ts'
+import { TRIGGER as ISSUE_TRIGGER, issueTriggerFindings } from './issues.ts'
 import { eslintConfigFindings, packageFindings, tsconfigFindings } from './presets.ts'
 import {
 	CODE,
@@ -29,7 +30,7 @@ import {
 } from './repo.ts'
 import { repoRoot } from './run.ts'
 import { scriptFindings } from './scripts.ts'
-import { supportTriggerFindings } from './support.ts'
+import { TRIGGER as SUPPORT_TRIGGER, supportTriggerFindings } from './support.ts'
 import { vercelFindings } from './vercel.ts'
 import { behindFindings, type Registry } from './versions.ts'
 
@@ -44,6 +45,8 @@ export type Finding<Id extends string = string> = {
 	hold?: true
 	/** passes and asks nothing: a release still inside minimumReleaseAge, which clears once it ages */
 	waiting?: true
+	/** a hold whose trigger doctor or lint checks (a release, a browser shipping, an issue closing): it asks nothing until that fails it */
+	scheduled?: true
 	fix?: Fix
 	reason?: string
 }
@@ -249,6 +252,7 @@ const REGISTRY = [
 				: []),
 		]
 	}),
+	entry('issue-triggers', 'registry', 'eslint', issueTriggerFindings),
 	entry('support-triggers', 'registry', 'eslint', supportTriggerFindings),
 	entry('tsconfig', 'none', 'tsconfig', eachManifest(tsconfigFindings)),
 	entry('types-major', 'none', 'deps', eachManifest(typesMajorFindings)),
@@ -296,6 +300,22 @@ const OFFLINE = idsWhere((needs) => needs === 'none')
 const NETWORK = idsWhere((needs) => needs !== 'none')
 export const REMOTE = idsWhere((needs) => needs === 'vercel')
 
+/** unicorn/expiring-todo-comments' `[pkg@>1.2.3]` after the to-do word: lint fails it once the installed version passes */
+const EXPIRING_TRIGGER = /\bTODO \[[^\]]+\]/
+const SCHEDULERS = [RENOVATE_TRIGGER, SUPPORT_TRIGGER, ISSUE_TRIGGER, EXPIRING_TRIGGER]
+/** a hold whose trigger doctor or lint checks, or one on the line under such a to-do: that to-do's trigger ends both */
+const scheduleOf = <Id extends string>(findings: readonly Finding<Id>[]) => {
+	const triggered = findings.filter(
+		(finding) => finding.hold === true && SCHEDULERS.some((trigger) => trigger.test(finding.message)),
+	)
+	const under = new Set(triggered.flatMap(({ path, line }) => (line === undefined ? [] : `${path}:${line + 1}`)))
+	return findings.map((finding) =>
+		triggered.includes(finding) || (finding.hold === true && under.has(`${finding.path}:${finding.line}`))
+			? { ...finding, scheduled: true as const }
+			: finding,
+	)
+}
+
 /** `registry`: one npm cache shared across the repos of a run */
 export const diagnose = async (
 	root: string,
@@ -318,7 +338,7 @@ export const diagnose = async (
 		...(checks.has('package') ? broken.map((finding) => ({ check: 'package' as const, ...finding })) : []),
 	]
 	return R.sortBy(
-		all,
+		scheduleOf(all),
 		(finding) => finding.path,
 		(finding) => finding.line ?? 0,
 		(finding) => finding.check,
@@ -332,7 +352,7 @@ export const location = ({ path, line, column }: Finding) => [path, line, column
 export const toJson = ({ fix, ...finding }: Finding) => ({ ...finding, fixable: Boolean(fix) })
 
 export const format = (finding: ReturnType<typeof toJson>) =>
-	`${finding.hold ? 'hold ' : finding.waiting ? 'wait ' : ''}${location(finding)}: ${finding.message}${finding.fixable ? ' (--fix)' : ''}`
+	`${finding.scheduled ? 'scheduled ' : finding.hold ? 'hold ' : finding.waiting ? 'wait ' : ''}${location(finding)}: ${finding.message}${finding.fixable ? ' (--fix)' : ''}`
 
 /** so two edits to one package.json never race */
 const fixesOf = (findings: readonly Finding[], offline: boolean) =>
@@ -381,7 +401,7 @@ export const SELECT_INPUT = {
 
 export const DETAILS = `Checks: ${CHECKS.join(', ')}. No check named runs them all, the remote ones only with --remote.
 
-A hold reports but passes. A deviation with a reason holds, one without fails: a disable takes -- why, a tsconfig or eslint.config override a comment above, inside or beside it. A Renovate hold whose description says 'drop once <pkg> admits <dep>@<version>' or 'drop once <pkg> ships past <version>' fails once npm, or Docker Hub for a docker rule, shows it happened. A TODO saying 'once <browser> ships <mdn compat key>' (once safari_ios ships javascript.builtins.Temporal) fails once a released version of that browser supports it in full, per MDN's browser-compat-data. A release still inside minimumReleaseAge prints as wait and passes. Comment rules (cut fails, review holds):
+A hold reports but passes. A deviation with a reason holds, one without fails: a disable takes -- why, a tsconfig or eslint.config override a comment above, inside or beside it. A Renovate hold whose description says 'drop once <pkg> admits <dep>@<version>' or 'drop once <pkg> ships past <version>' fails once npm, or Docker Hub for a docker rule, shows it happened. A TODO saying 'once <browser> ships <mdn compat key>' (once safari_ios ships javascript.builtins.Temporal) fails once a released version of that browser supports it in full, per MDN's browser-compat-data. A TODO(<owner>/<repo>#<number>) fails once GitHub shows that issue closed. A hold one of these triggers, or a TODO [pkg@>version] lint expires, ends prints as scheduled: it asks nothing until its trigger fails it. A release still inside minimumReleaseAge prints as wait and passes. Comment rules (cut fails, review holds):
 ${formatRules()}
 
 Skip a file's comments: comment-audit=off in .gitattributes.`

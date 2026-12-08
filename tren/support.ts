@@ -8,7 +8,7 @@ const BCD = 'https://raw.githubusercontent.com/mdn/browser-compat-data/main'
  * a to-do that waits on an engine names it in words doctor checks against MDN's browser-compat-data:
  * - `once <browser> ships <key>`, e.g. `once safari_ios ships javascript.builtins.Temporal`: a released version supports it in full
  */
-const TRIGGER = /\bonce (?<browser>[a-z_]+) ships (?<key>[a-z]\w*(?:\.[\w-]+)+)/
+export const TRIGGER = /\bonce (?<browser>[a-z_]+) ships (?<key>[a-z]\w*(?:\.[\w-]+)+)/
 const statementSchema = z
 	.object({
 		version_added: z.union([z.string(), z.boolean(), z.null()]),

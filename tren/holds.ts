@@ -11,7 +11,7 @@ const VERSION = String.raw`\d+(?:\.\d+)*(?:-\w+(?:\.\w+)*)?`
  * - `drop once <pkg> admits <dep>@<version>`: pkg's latest npm release depends on or peers dep with a range that version satisfies
  * - `drop once <pkg> ships past <version>`: npm's latest tag, or for a docker rule a Docker Hub release tag, is past that version
  */
-const TRIGGER = new RegExp(
+export const TRIGGER = new RegExp(
 	String.raw`drop once ${NAME} (?:admits (?<dep>@?[^\s@]+)@(?<admits>${VERSION})|ships past (?<past>${VERSION}))(?![\w-]|\.\w)`,
 )
 
