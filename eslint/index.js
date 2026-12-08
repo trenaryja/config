@@ -188,15 +188,19 @@ const typeScriptRules = /** @satisfies {Rules} */ ({
 			selector:
 				"CallExpression[callee.name='narrow'] > TSTypeParameterInstantiation > :matches(TSUnknownKeyword, TSAnyKeyword):first-child",
 			message: 'narrow from unknown or any is a cast by another name: parse or guard the value instead',
-		},
-	], // a type-level refusal breaks generic callers (TS2345), so the lint holds this line
+		}, // a type-level refusal breaks generic callers (TS2345), so the lint holds this line
+		{
+			selector: 'TSInterfaceDeclaration:not(TSModuleDeclaration[declare=true] *)',
+			message: 'use `type`: an `interface` on a published surface invites declaration merging',
+		}, // in place of @typescript-eslint/consistent-type-definitions, which flags the `interface` a `declare module` or `declare global` augmentation needs to merge
+	],
+	'@typescript-eslint/consistent-type-definitions': 'off', // no-restricted-syntax holds `type`
 	'@typescript-eslint/no-deprecated': [
 		'error',
 		{
 			allow: [{ from: 'file', name: 'builtinRules', path: 'node_modules/eslint/lib/types/use-at-your-own-risk.d.ts' }],
 		},
 	], // ESLint 10 deprecates the only list of core rule modules without a replacement
-	'@typescript-eslint/consistent-type-definitions': ['error', 'type'], // `interface` on a published surface invites declaration merging
 	'@typescript-eslint/method-signature-style': 'error',
 	'@typescript-eslint/no-empty-object-type': ['error', { allowInterfaces: 'with-single-extends' }],
 	'@typescript-eslint/no-extraneous-class': ['error', { allowWithDecorator: true }],

@@ -3,7 +3,6 @@ import { z } from 'zod'
 
 declare module 'zod/v4/core' {
 	/** What a field's `.meta()` tells an adapter beyond its schema; an adapter ignores what it doesn't present */
-	// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- only an interface merges into zod's
 	interface GlobalMeta {
 		/** Usage placeholder: `--album <id>` */
 		placeholder?: string
