@@ -119,6 +119,7 @@ const renovateSchema = z.object({
 				matchPackageNames: z.array(z.string()).default([]),
 				matchDatasources: z.array(z.string()).default([]),
 				allowedVersions: z.string().optional(),
+				rangeStrategy: z.string().optional(),
 				description: z.string().optional(),
 			}),
 		)
@@ -248,7 +249,6 @@ const behindIn = async (
 			? { ...found, message: `${message}: ${reasons.join('; ')}`, reason: reasons.join('; '), hold: true }
 			: { ...found, message }
 	})
-	/** an exact spec holds while a described renovate rule names it; a behind pin is already a `behind` finding */
 	/** a pin or override holds only while a described renovate rule names its dep */
 	const heldBy = (dep: string, message: string, repair: string): Found => {
 		const reason = matching(dep)
@@ -258,10 +258,11 @@ const behindIn = async (
 			? { path: manifest, message: `${message}: ${reason}`, reason, hold: true }
 			: { path: manifest, message: `${message} with no described renovate rule naming ${dep}; ${repair}` }
 	}
-	/** a behind pin is already a `behind` finding */
+	/** a pin a described `rangeStrategy: pin` rule asks for is the policy, not a hold: Renovate keeps it at latest; a behind pin is already a `behind` finding */
 	const pins = R.entries(deps).flatMap(([dep, { spec, current }]) => {
 		const exact = /^=?\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(spec.replace(/^npm:.+@/, ''))
-		return exact && current && !candidates.has(dep)
+		const policy = matching(dep).some((rule) => rule.rangeStrategy === 'pin' && rule.description)
+		return exact && current && !candidates.has(dep) && !policy
 			? heldBy(dep, `${dep} is pinned to ${spec}`, `use ^${current}, or describe a rule saying why`)
 			: []
 	})
