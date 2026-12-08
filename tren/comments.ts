@@ -5,7 +5,8 @@ import { z } from 'zod'
 import { columnLines } from '../cli/columns.ts'
 import { defineCommand, Refusal } from '../cli/index.ts'
 import { GENERATED_GLOBS } from '../eslint/generated-globs.js'
-import { gitRoot, readText, trackedFiles } from './repo.ts'
+import type { Found } from './doctor.ts'
+import { gitRoot, messageOf, readText, trackedFiles } from './repo.ts'
 import { repoRoot } from './run.ts'
 
 const SLASH_EXTS = new Set('c cjs cpp cts go h java js json5 jsonc jsx kt less mjs mts rs scss swift ts tsx'.split(' '))
@@ -257,6 +258,29 @@ export const scan = async (root: string) => {
 		hits.push(...hitsIn(file, comments))
 	}
 	return { files, commentLines, hits }
+}
+
+/** each to-do `trigger` matches fails where it sits once `check` names what happened, or once it can't be checked */
+export const todoTriggerFindings = async (
+	root: string,
+	trigger: RegExp,
+	check: (groups: Partial<Record<string, string>>) => Promise<string | undefined>,
+) => {
+	const todos = (await scan(root)).hits.flatMap((hit) => {
+		const groups = hit.rule === 'todo' ? trigger.exec(hit.text)?.groups : undefined
+		return groups ? { ...hit, groups } : []
+	})
+	const found = await Promise.all(
+		todos.map(async ({ file, line, text, groups }): Promise<Found | []> => {
+			try {
+				const happened = await check(groups)
+				return happened ? { path: file, line, message: `${happened}, so this can go: ${text}` } : []
+			} catch (error) {
+				return { path: file, line, message: `names a trigger that couldn't be checked: ${messageOf(error)}` }
+			}
+		}),
+	)
+	return found.flat()
 }
 
 /** review = read it, measured results legitimately carry numbers */

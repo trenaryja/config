@@ -47,7 +47,7 @@ const fetchLatest = async (get: (url: string) => Promise<Response>, name: string
 }
 
 /** Each name fetched once per registry, however many manifests or repos list it; a failure is forgotten, so the next ask retries it */
-const memo = <Value>(fetcher: (name: string) => Promise<Value>) => {
+export const memo = <Value>(fetcher: (name: string) => Promise<Value>) => {
 	const fetched = new Map<string, Promise<Value>>()
 	return (name: string) => {
 		const pending =

@@ -45,16 +45,15 @@ const failureLines = (output: string) =>
 
 /** wherever the consumer declares this package: a workspace root and its members each get their own `bun add` */
 const declaring = async (worktree: string, repository: string, pkg: string) =>
-	R.pipe(
+	(
 		await Promise.all(
 			manifests(repository).map(async (path) => {
 				const manifest = await readManifest(join(worktree, path))
 				const field = [manifest.devDependencies, manifest.dependencies].findIndex((deps) => Object.hasOwn(deps, pkg))
 				return { directory: join(worktree, path, '..'), dev: field === 0, declared: field !== -1 }
 			}),
-		),
-		R.filter((found) => found.declared),
-	)
+		)
+	).filter((found) => found.declared)
 
 const ciCommand = async (worktree: string) =>
 	'ci' in (await readManifest(join(worktree, 'package.json'))).scripts

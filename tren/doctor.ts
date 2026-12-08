@@ -61,7 +61,7 @@ const entry = <const Id extends string>(
 	id: Id,
 	needs: Needs,
 	kind: (typeof DOCTOR_KINDS)[number],
-	run: (ctx: Ctx) => Promise<readonly Found[]>,
+	run: (ctx: Ctx) => readonly Found[] | Promise<readonly Found[]>,
 ) => ({ id, needs, kind, run })
 
 const RENOVATE_PRESET = 'github>trenaryja/config//renovate/base'
@@ -192,7 +192,7 @@ const REGISTRY = [
 		})),
 	),
 	entry('compiler', 'none', 'package', eachManifest(compilerFindings)),
-	entry('coverage', 'none', 'tsconfig', (ctx) => Promise.resolve(coverageFindings(ctx))),
+	entry('coverage', 'none', 'tsconfig', coverageFindings),
 	entry('default-imports', 'none', 'deps', defaultImportFindings),
 	entry('deps-latest', 'registry', 'deps', async ({ root, manifests, registry, ignoreReleaseAge }) => {
 		const { behind, unknown, holds, deprecated, waiting } = await behindFindings(root, manifests, {

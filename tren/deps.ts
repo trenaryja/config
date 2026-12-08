@@ -257,7 +257,7 @@ const checkManifest = async (
 	const findings = await Promise.all(
 		declared.map(async (dep) => {
 			const why = await reason(dep, context)
-			return why ? { check: 'unused', path: manifest, message: `${dep} ${why}` } : undefined
+			return why ? { path: manifest, message: `${dep} ${why}` } : undefined
 		}),
 	)
 	return findings.filter((finding) => finding !== undefined)
@@ -273,5 +273,5 @@ export const unusedDeps = async ({ root, files: tracked, manifests }: Ctx) => {
 			})),
 	)
 	const provided = await providedByConfig()
-	return (await Promise.all(manifests.map(async (manifest) => checkManifest(root, manifest, files, provided)))).flat()
+	return (await Promise.all(manifests.map((manifest) => checkManifest(root, manifest, files, provided)))).flat()
 }

@@ -325,10 +325,7 @@ export const formatGit = (rows: readonly RepositoryGit[]) => {
 		...formatTable(GIT_TABLE, byStatus(rows)),
 		`\n${unpushed} commits unpushed · ${unlinked} branches need linking · ${clean}/${rows.length} clean`,
 		...rows.flatMap((row) =>
-			block(
-				row.repo,
-				detailsOf(GIT_TABLE, row).flatMap((d) => d.lines),
-			),
+			block({ title: row.repo, lines: detailsOf(GIT_TABLE, row).flatMap((cell) => cell.lines) }),
 		),
 	].join('\n')
 }

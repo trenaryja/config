@@ -115,8 +115,8 @@ export const editScripts = (
 		json.scripts = edit(strings.catch({}).parse(json.scripts))
 	})
 
-export const setScript = (root: string, manifestPath: string, name: string, script: string) =>
-	editScripts(root, manifestPath, (scripts) => ({ ...scripts, [name]: script }))
+/** a workspace glob's top directory: `packages/*` -> `packages` */
+export const memberDir = (glob: string) => glob.replace(/\/.*/, '')
 
 export const spawn = (cmd: readonly string[], options: Parameters<typeof Bun.spawn>[1] = {}) => {
 	try {

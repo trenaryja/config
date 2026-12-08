@@ -8,8 +8,8 @@ import {
 	editScripts,
 	findUp,
 	type Manifest,
+	memberDir,
 	readManifest,
-	setScript,
 	within,
 } from './repo.ts'
 
@@ -60,7 +60,7 @@ export const scriptFindings = async ({ root, files }: Ctx, manifest: string, { s
 	const ownChkOnly =
 		!isRoot &&
 		((await readManifest(join(root, 'package.json'))).workspaces ?? []).some((glob) =>
-			within(glob.replace(/\/.*/, ''), manifest),
+			within(memberDir(glob), manifest),
 		)
 	/** a Rust-only member answers to cargo, not eslint */
 	const linted = isRoot || files.some((file) => CODE.test(file) && within(dirname(manifest), file))
@@ -91,7 +91,10 @@ export const scriptFindings = async ({ root, files }: Ctx, manifest: string, { s
 			.filter((name) => !callsTren(scripts[name] ?? '', name))
 			.map((name) => ({
 				message: `${name} ${JSON.stringify(scripts[name] ?? '')} never runs tren ${name}`,
-				...(hasTren && isPlainScript(scripts[name] ?? '') && { fix: setScript(root, manifest, name, repaired(name)) }),
+				...(hasTren &&
+					isPlainScript(scripts[name] ?? '') && {
+						fix: editScripts(root, manifest, (all) => ({ ...all, [name]: repaired(name) })),
+					}),
 			})),
 		...(scripts.chk && (builds(scripts.chk, new Set()) || BUILD.test(expand(scripts.chk)))
 			? [{ message: `chk ${JSON.stringify(scripts.chk)} builds; the build belongs in ci` }]

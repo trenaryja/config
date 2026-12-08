@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { scan } from './comments.ts'
-import type { Found } from './doctor.ts'
-import { type Ctx, messageOf } from './repo.ts'
+import { todoTriggerFindings } from './comments.ts'
+import type { Ctx } from './repo.ts'
+import { memo } from './versions.ts'
 
 const BCD = 'https://raw.githubusercontent.com/mdn/browser-compat-data/main'
 /**
@@ -29,7 +29,9 @@ const statementSchema = z
 			!statement.alternative_name,
 	}))
 const supportSchema = z.union([z.literal('mirror'), statementSchema, z.array(statementSchema)])
-const releasesSchema = z.record(z.string(), z.object({ status: z.string() }))
+const browsersSchema = z.object({
+	browsers: z.record(z.string(), z.object({ releases: z.record(z.string(), z.object({ status: z.string() })) })),
+})
 /** mirror = BCD derives the browser's data from another's: iOS Safari from Safari, Android browsers from Chromium's */
 const UPSTREAM: Record<string, string> = {
 	chrome_android: 'chrome',
@@ -44,17 +46,12 @@ const UPSTREAM: Record<string, string> = {
 }
 const RELEASED = new Set(['current', 'esr', 'retired'])
 
-/** one fetch per BCD file per run: a repo's TODOs share their category files and every browser file */
-const bcdReader = () => {
-	const fetched = new Map<string, Promise<unknown>>()
-	return (path: string) => {
-		const pending =
-			fetched.get(path) ??
-			fetch(`${BCD}/${path}.json`).then(async (response) => (response.ok ? await response.json() : undefined))
-		fetched.set(path, pending)
-		return pending
-	}
-}
+/** one fetch per BCD file per run: a repo's to-dos share their category files and every browser file */
+const bcdReader = () =>
+	memo(async (path): Promise<unknown> => {
+		const response = await fetch(`${BCD}/${path}.json`)
+		return response.ok ? response.json() : undefined
+	})
 type Read = ReturnType<typeof bcdReader>
 
 const at = (data: unknown, keys: readonly string[]) =>
@@ -82,8 +79,7 @@ const shippedIn = async (read: Read, browser: string, key: string) => {
 	while (support[engine] === 'mirror') engine = UPSTREAM[engine] ?? ''
 	const entry = support[engine]
 	if (entry === undefined) throw new Error(`MDN compat lists no ${browser} support for ${key}`)
-	const browsers = z.object({ browsers: z.record(z.string(), z.object({ releases: releasesSchema })) })
-	const releases = browsers.parse(await read(`browsers/${engine}`)).browsers[engine]?.releases ?? {}
+	const releases = browsersSchema.parse(await read(`browsers/${engine}`)).browsers[engine]?.releases ?? {}
 	return [entry]
 		.flat()
 		.filter((statement) => statement !== 'mirror')
@@ -98,22 +94,10 @@ const shippedIn = async (read: Read, browser: string, key: string) => {
 }
 
 /** a to-do whose engine trigger happened fails where it sits; one naming no trigger is the comments check's to hold */
-export const supportTriggerFindings = async ({ root }: Ctx) => {
-	const todos = (await scan(root)).hits.filter((hit) => hit.rule === 'todo')
+export const supportTriggerFindings = ({ root }: Ctx) => {
 	const read = bcdReader()
-	const found = await Promise.all(
-		todos.map(async ({ file, line, text }): Promise<Found | []> => {
-			const { browser, key } = TRIGGER.exec(text)?.groups ?? {}
-			if (!browser || !key) return []
-			try {
-				const version = await shippedIn(read, browser, key)
-				return version
-					? { path: file, line, message: `${browser} ${version} ships ${key}, so this can go: ${text}` }
-					: []
-			} catch (error) {
-				return { path: file, line, message: `names a trigger that couldn't be checked: ${messageOf(error)}` }
-			}
-		}),
-	)
-	return found.flat()
+	return todoTriggerFindings(root, TRIGGER, async ({ browser = '', key = '' }) => {
+		const version = await shippedIn(read, browser, key)
+		return version && `${browser} ${version} ships ${key}`
+	})
 }

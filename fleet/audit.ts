@@ -190,16 +190,41 @@ export const isClean = (cell: Cell) => !cell?.residue.length
 
 const label = (row: Row) => (row.dir === '.' ? row.repo : `${row.repo}/${row.dir}`)
 
-/** every hold in the fleet, for the dashboard's holds count */
-export const holdsDetail = (rows: readonly Row[]) => {
+const findingsDetail = (
+	rows: readonly Row[],
+	pick: (row: Row) => readonly Finding[],
+	tone: string,
+	title: (count: number) => string,
+) => {
 	const lines = rows.flatMap((row) =>
-		KINDS.flatMap((kind) => row.cells[kind]?.notes ?? []).map((finding) => ({
-			text: `${row.repo}/${describeFinding(finding)}`,
-			tone: 'bg-info/10',
-		})),
+		pick(row).map((finding) => ({ text: `${row.repo}/${describeFinding(finding)}`, tone })),
 	)
-	return { title: `${lines.length} holds, each a goal to remove`, lines }
+	return { title: title(lines.length), lines }
 }
+
+const holdsOf = (row: Row) => KINDS.flatMap((kind) => row.cells[kind]?.notes ?? [])
+
+/** every hold in the fleet, for the dashboard's holds count */
+export const holdsDetail = (rows: readonly Row[]) =>
+	findingsDetail(rows, holdsOf, 'bg-info/10', (count) => `${count} holds, each a goal to remove`)
+
+/** every update the fleet takes once it ages past minimumReleaseAge */
+export const waitingDetail = (rows: readonly Row[]) =>
+	findingsDetail(
+		rows,
+		(row) => row.waiting,
+		'bg-base-300/40',
+		(count) => `${count} updates waiting out minimumReleaseAge, taken by tren update once they age`,
+	)
+
+/** every hold a checked trigger ends, for the dashboard's scheduled count */
+export const scheduledDetail = (rows: readonly Row[]) =>
+	findingsDetail(
+		rows,
+		(row) => row.scheduled,
+		'bg-base-300/40',
+		(count) => `${count} scheduled, each failing on its own once its trigger fires`,
+	)
 
 /** the rules a hold switches off: an eslint directive's list, a fleet lint `silenced:` hit, or a `@ts-` directive */
 const heldRules = ({ message }: Finding) => {
@@ -215,9 +240,7 @@ export const candidatesDetail = (rows: readonly Row[]) => {
 	const repos = Map.groupBy(
 		R.uniqueBy(
 			rows.flatMap((row) =>
-				KINDS.flatMap((kind) => row.cells[kind]?.notes ?? []).flatMap((finding) =>
-					heldRules(finding).map((rule) => ({ rule, repo: row.repo })),
-				),
+				holdsOf(row).flatMap((finding) => heldRules(finding).map((rule) => ({ rule, repo: row.repo }))),
 			),
 			({ rule, repo }) => `${rule} ${repo}`,
 		),
@@ -228,22 +251,6 @@ export const candidatesDetail = (rows: readonly Row[]) => {
 		[([, held]) => held.length, 'desc'],
 	).map(([rule, held]) => ({ text: `${rule}: ${held.map(({ repo }) => repo).join(', ')}`, tone: 'bg-warning/10' }))
 	return { title: `${lines.length} rules held in two or more repos, each a config candidate`, lines }
-}
-
-/** every update the fleet takes once it ages past minimumReleaseAge */
-export const waitingDetail = (rows: readonly Row[]) => {
-	const lines = rows.flatMap((row) =>
-		row.waiting.map((finding) => ({ text: `${row.repo}/${describeFinding(finding)}`, tone: 'bg-base-300/40' })),
-	)
-	return { title: `${lines.length} updates waiting out minimumReleaseAge, taken by tren update once they age`, lines }
-}
-
-/** every hold a checked trigger ends, for the dashboard's scheduled count */
-export const scheduledDetail = (rows: readonly Row[]) => {
-	const lines = rows.flatMap((row) =>
-		row.scheduled.map((finding) => ({ text: `${row.repo}/${describeFinding(finding)}`, tone: 'bg-base-300/40' })),
-	)
-	return { title: `${lines.length} scheduled, each failing on its own once its trigger fires`, lines }
 }
 
 export const cleanCount = (rows: readonly Row[]) =>
@@ -306,7 +313,7 @@ export const formatText = (rows: readonly Row[]) =>
 	[
 		...formatTable(CANONICAL, rows),
 		`\n${cleanCount(rows)}/${rows.length} packages match the canonical pattern (* = holds, each a goal to remove)`,
-		...rows.flatMap((row) => detailsOf(CANONICAL, row).flatMap((detail) => block(detail.title, detail.lines))),
-		...R.pipe(scheduledDetail(rows), ({ title, lines }) => block(title, lines)),
-		...R.pipe(waitingDetail(rows), ({ title, lines }) => block(title, lines)),
+		...rows.flatMap((row) => detailsOf(CANONICAL, row).flatMap(block)),
+		...block(scheduledDetail(rows)),
+		...block(waitingDetail(rows)),
 	].join('\n')

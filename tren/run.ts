@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { type Context, Refusal } from '../cli/index.ts'
 import { GENERATED_GLOBS } from '../eslint/generated-globs.js'
 import { ignoreFiles, unownedPaths } from '../eslint/ignore-files.js'
-import { findUp, git, gitRoot, readManifest, spawn } from './repo.ts'
+import { findUp, git, gitRoot, memberDir, readManifest, spawn } from './repo.ts'
 
 /** from tren's own install, not the repo root, so any linker works */
 const own = (specifier: string) => {
@@ -28,9 +28,7 @@ export const run = (
 ) => spawn(cmd, { cwd, env: { ...compileCache, ...process.env, ...env }, stdio: ['inherit', stdout, 'inherit'] }).exited
 
 /** a workspace root leaves its members to their own chk, which turbo filters and caches per package */
-const memberDirs = async () => R.unique((await workspaceGlobs()).map((glob) => glob.replace(/\/.*/, '')))
-
-const workspaceGlobs = async (directory = '.') => (await readManifest(join(directory, 'package.json'))).workspaces ?? []
+const memberDirs = async () => R.unique(((await readManifest('package.json')).workspaces ?? []).map(memberDir))
 
 /** per-file, so one edit re-lints one file; a lint error that a type change plants in an untouched file surfaces in CI, which never caches */
 const eslintCache = async () => {

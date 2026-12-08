@@ -4,7 +4,7 @@ import { columnLines } from '../cli/columns.ts'
 type Line = { text: string; tone: string; prefix?: string }
 
 /** what opens from a cell: a dialog on the dashboard, a block of lines in the text report */
-export type Detail = {
+type Detail = {
 	title: string
 	lines: readonly Line[]
 	/** the file's contents; its presence widens the dialog */
@@ -52,7 +52,7 @@ export const formatTable = <Row>(table: Table<Row>, rows: readonly Row[]) => {
 }
 
 /** a titled block of indented lines; none, no block */
-export const block = (title: string, lines: readonly Line[]) =>
+export const block = ({ title, lines }: Pick<Detail, 'title' | 'lines'>) =>
 	lines.length
 		? [`\n${title}`, ...lines.map((line) => `  ${(line.prefix ?? '') + line.text}`.replaceAll('\n', '\n  '))]
 		: []

@@ -1,7 +1,6 @@
 import { z } from 'zod'
-import { scan } from './comments.ts'
-import type { Found } from './doctor.ts'
-import { type Ctx, messageOf } from './repo.ts'
+import { todoTriggerFindings } from './comments.ts'
+import type { Ctx } from './repo.ts'
 
 /** a to-do that waits on an upstream issue names it in parentheses after the word, `(<owner>/<repo>#<number>)`; GitHub showing it closed fails the to-do */
 export const TRIGGER = /\bTODO\((?<repo>[\w.-]+\/[\w.-]+)#(?<number>\d+)\)/
@@ -28,26 +27,12 @@ const closedAt = async (repo: string, number: string, auth: string | undefined) 
 }
 
 /** a to-do whose upstream issue closed fails where it sits */
-export const issueTriggerFindings = async ({ root }: Ctx) => {
-	const todos = (await scan(root)).hits
-		.filter((hit) => hit.rule === 'todo')
-		.flatMap((hit) => {
-			const { repo, number } = TRIGGER.exec(hit.text)?.groups ?? {}
-			return repo && number ? { ...hit, repo, number } : []
-		})
-	if (!todos.length) return []
-	const auth = await token()
-	const found = await Promise.all(
-		todos.map(async ({ file, line, text, repo, number }): Promise<Found | []> => {
-			try {
-				const closed = await closedAt(repo, number, auth)
-				return closed
-					? { path: file, line, message: `${repo}#${number} closed ${closed}, so this can go: ${text}` }
-					: []
-			} catch (error) {
-				return { path: file, line, message: `names a trigger that couldn't be checked: ${messageOf(error)}` }
-			}
-		}),
-	)
-	return found.flat()
+export const issueTriggerFindings = ({ root }: Ctx) => {
+	/** asked only once a to-do names an issue: most repos name none */
+	let auth: Promise<string | undefined> | undefined
+	return todoTriggerFindings(root, TRIGGER, async ({ repo = '', number = '' }) => {
+		auth ??= token()
+		const closed = await closedAt(repo, number, await auth)
+		return closed && `${repo}#${number} closed ${closed}`
+	})
 }

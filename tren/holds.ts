@@ -4,7 +4,7 @@ import type { Found } from './doctor.ts'
 import { type Ctx, messageOf } from './repo.ts'
 import { npmRegistry, type Registry, renovateConfig } from './versions.ts'
 
-const NAME = String.raw`(?<pkg>@?[^\s@]+)`
+const NAME = String.raw`@?[^\s@]+`
 const VERSION = String.raw`\d+(?:\.\d+)*(?:-\w+(?:\.\w+)*)?`
 /**
  * a Renovate hold's description names what ends it, in words doctor checks:
@@ -12,17 +12,17 @@ const VERSION = String.raw`\d+(?:\.\d+)*(?:-\w+(?:\.\w+)*)?`
  * - `drop once <pkg> ships past <version>`: npm's latest tag, or for a docker rule a Docker Hub release tag, is past that version
  */
 export const TRIGGER = new RegExp(
-	String.raw`drop once ${NAME} (?:admits (?<dep>@?[^\s@]+)@(?<admits>${VERSION})|ships past (?<past>${VERSION}))(?![\w-]|\.\w)`,
+	String.raw`drop once (?<pkg>${NAME}) (?:admits (?<dep>${NAME})@(?<admits>${VERSION})|ships past (?<past>${VERSION}))(?![\w-]|\.\w)`,
 )
 
 /** a version-shaped tag outside a prerelease channel: linuxserver's `4.0.20.3014-ls8` counts, `5.0.0-develop` doesn't */
 const RELEASE_TAG = /^v?(?<version>\d+(?:\.\d+)+)(?:-(?<suffix>[\w.]+))?$/
 const PRERELEASE = /alpha|beta|rc|dev|nightly|preview|pre/i
 
-const numeric = (version: string) => version.split(/[.-]/).map(Number.parseFloat)
 /** dotted versions of any length, so Docker's four-part tags compare too; only the numeric core counts */
+const numeric = (version: string) => version.replace(/-.*/, '').split('.').map(Number.parseFloat)
 const isPast = (version: string, floor: string) => {
-	const [left, right] = [numeric(version.replace(/-.*/, '')), numeric(floor.replace(/-.*/, ''))]
+	const [left, right] = [numeric(version), numeric(floor)]
 	const index = left.findIndex((part, at) => part !== (right[at] ?? 0))
 	return index !== -1 && (left[index] ?? 0) > (right[index] ?? 0)
 }

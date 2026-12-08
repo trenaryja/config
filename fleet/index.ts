@@ -61,9 +61,7 @@ await runCli('bun fleet', {
 			return { holds: holdsDetail(rows), candidates: candidatesDetail(rows) }
 		},
 		text: ({ holds, candidates }) =>
-			[holds.title, ...holds.lines.map((line) => `  ${line.text}`), ...block(candidates.title, candidates.lines)].join(
-				'\n',
-			),
+			[holds.title, ...holds.lines.map((line) => `  ${line.text}`), ...block(candidates)].join('\n'),
 	}),
 	git: defineCommand({
 		summary: 'every repo under ~/Git: unpushed work, stale clones, unlinked branches',
