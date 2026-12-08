@@ -38,6 +38,8 @@ export type Finding<Id extends string = string> = {
 	message: string
 	/** reports but passes: a dep a described renovate rule keeps behind latest, a comment to read */
 	hold?: true
+	/** passes and asks nothing: a release still inside minimumReleaseAge, which clears once it ages */
+	waiting?: true
 	fix?: Fix
 	reason?: string
 }
@@ -184,8 +186,8 @@ const REGISTRY = [
 	),
 	entry('compiler', 'none', 'package', eachManifest(compilerFindings)),
 	entry('deps-latest', 'registry', 'deps', async ({ root, manifests, registry }) => {
-		const { behind, unknown, holds, deprecated } = await behindFindings(root, manifests, { registry })
-		return [...behind, ...holds, ...deprecated, ...unknown]
+		const { behind, unknown, holds, deprecated, waiting } = await behindFindings(root, manifests, { registry })
+		return [...behind, ...holds, ...deprecated, ...unknown, ...waiting]
 	}),
 	entry('disables', 'none', 'eslint', async (ctx) =>
 		(await sources(ctx, (file) => CODE.test(file)))
@@ -314,7 +316,7 @@ export const location = ({ path, line, column }: Finding) => [path, line, column
 export const toJson = ({ fix, ...finding }: Finding) => ({ ...finding, fixable: Boolean(fix) })
 
 export const format = (finding: ReturnType<typeof toJson>) =>
-	`${finding.hold ? 'hold ' : ''}${location(finding)}: ${finding.message}${finding.fixable ? ' (--fix)' : ''}`
+	`${finding.hold ? 'hold ' : finding.waiting ? 'wait ' : ''}${location(finding)}: ${finding.message}${finding.fixable ? ' (--fix)' : ''}`
 
 /** so two edits to one package.json never race */
 const fixesOf = (findings: readonly Finding[], offline: boolean) =>
@@ -333,7 +335,7 @@ const apply = async (root: string, fixes: readonly Fix[]) => {
 	return { touched, ran: fixes.length }
 }
 
-export const failing = (findings: readonly Finding[]) => findings.some((finding) => !finding.hold)
+export const failing = (findings: readonly Finding[]) => findings.some((finding) => !finding.hold && !finding.waiting)
 
 export const diagnoseOffline = (root: string) => diagnose(root, { checks: new Set(OFFLINE) })
 

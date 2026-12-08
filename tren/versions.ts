@@ -168,10 +168,13 @@ const behindIn = async (
 				const deprecated = tagged?.deprecated
 				if (!tagged || Bun.semver.order(tagged.version, current) <= 0)
 					return { dep, deprecated, tagged: tagged?.version }
-				const releases = releasesAfter(await registry.packument(name), current, age)
+				const packument = await registry.packument(name)
+				const releases = releasesAfter(packument, current, age)
 				const newest = releases.at(-1)
 				const candidate = newest ? { current, newest, releases } : undefined
-				return { dep, deprecated, tagged: tagged.version, candidate }
+				const published = Date.parse(packument.time[tagged.version] ?? '')
+				const ripens = tagged.version.includes('-') || published + age <= Date.now() ? undefined : published + age
+				return { dep, deprecated, tagged: tagged.version, candidate, ripens }
 			} catch (error) {
 				return { dep, problem: `registry unreachable: ${messageOf(error)}` }
 			}
@@ -258,7 +261,17 @@ const behindIn = async (
 					}))
 			: [],
 	)
-	return { behind, unknown, holds: [...pins, ...overrides, ...stale], deprecated }
+	/** a latest still younger than minimumReleaseAge: no action, it clears once it ages */
+	const waiting = checks.flatMap(({ dep, tagged, ripens }): Found | [] =>
+		ripens
+			? {
+					path: manifest,
+					message: `${dep} ${tagged} waits out minimumReleaseAge until ${new Date(ripens).toISOString().slice(0, 10)}`,
+					waiting: true,
+				}
+			: [],
+	)
+	return { behind, unknown, holds: [...pins, ...overrides, ...stale], deprecated, waiting }
 }
 
 /**
@@ -283,5 +296,6 @@ export const behindFindings = async (
 			(finding) => finding.message,
 		),
 		deprecated: found.flatMap((result) => result.deprecated),
+		waiting: found.flatMap((result) => result.waiting),
 	}
 }
