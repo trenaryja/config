@@ -1,6 +1,6 @@
 # @trenaryja/config
 
-Shared eslint, prettier, tsconfig, Renovate and release-it config for Bun repos, plus a `tren` CLI. Each config is a thin layer on its upstream, with every deviation commented inline.
+Shared eslint, prettier, tsconfig, Renovate and release-it config for Bun repos, plus a `tren` CLI.
 
 ## Install
 
@@ -8,13 +8,21 @@ Shared eslint, prettier, tsconfig, Renovate and release-it config for Bun repos,
 bun add -d @trenaryja/config
 ```
 
-It ships eslint + plugins, prettier + plugins, typescript and `@types/bun`. Don't declare those yourself unless your code imports one, or you need a newer version than this package ships.
+| Dependency                         | Shipped            | Moves                         |
+| ---------------------------------- | ------------------ | ----------------------------- |
+| eslint, prettier and their plugins | pinned exactly     | with this package's releases¹ |
+| `typescript`, `@types/bun`         | `^` range          | to new minors on their own    |
+| `react`, `@types/react`            | no, bring your own | majors together, so keep both |
 
-- eslint, prettier and their plugins are pinned exactly, so lint and format results move mostly with this package's releases; the plugins' own `^` dependencies (axe-core, refa, @babel) can still shift them. `typescript` and `@types/bun` pick up new minors on their own.
-- Not included: `react` + `@types/react`. Their majors move together, so each repo keeps both.
-- Workspace repos need `linker = "hoisted"` under `[install]` in the root `bunfig.toml`, because Next looks for `typescript` inside each app, where Bun's isolated linker doesn't put it. `tren fix` adds it.
+¹ The plugins' own `^` dependencies (axe-core, refa, @babel) can still shift lint and format results.
+
+Declare a shipped one yourself only if your code imports it or you need a newer version.
+
+Workspace repos need `linker = "hoisted"` under `[install]` in the root `bunfig.toml`, since Next looks for `typescript` inside each app. `tren fix` adds it.
 
 ## Scripts
+
+In `package.json` `scripts`:
 
 ```json
 {
@@ -24,9 +32,9 @@ It ships eslint + plugins, prettier + plugins, typescript and `@types/bun`. Don'
 }
 ```
 
-`tren --help` says what each command does. Chain repo-specific checks after `chk`: `tren chk && bun scripts/validate.ts`.
+## [CI](.github/workflows/ci.yml)
 
-## CI
+A GitHub Actions workflow, in `.github/workflows/ci.yml`:
 
 ```yaml
 name: CI
@@ -41,9 +49,11 @@ jobs:
 
 `renovate/**` lets Renovate's automerge see a passing check.
 
-## eslint
+## [eslint](eslint/index.js)
 
-Each plugin's own preset, plus named changes in `eslint/index.js`. `eslint.config.mjs`:
+Each plugin's own preset, plus this repo's changes.
+
+In `eslint.config.mjs`:
 
 ```js
 import { defineConfig } from '@trenaryja/config/eslint'
@@ -51,7 +61,7 @@ import { defineConfig } from '@trenaryja/config/eslint'
 export default defineConfig()
 ```
 
-Extra config objects can be passed, and their rules are type-checked:
+Pass extra config objects; their rules are type-checked:
 
 ```js
 export default defineConfig({ files: ['scripts/**'], rules: { complexity: ['error', { max: 30 }] } })
@@ -59,19 +69,21 @@ export default defineConfig({ files: ['scripts/**'], rules: { complexity: ['erro
 
 ## tsconfig
 
-| Preset         | For                                                  |
-| -------------- | ---------------------------------------------------- |
-| `base`         | Bun CLIs and packages                                |
-| `workspace`    | monorepo roots                                       |
-| `node`         | Node-hosted code, like VS Code or Raycast extensions |
-| `dom`          | browser code that isn't a framework app              |
-| `next`, `vite` | apps                                                 |
+| Preset                                                 | For                                                  |
+| ------------------------------------------------------ | ---------------------------------------------------- |
+| [base](tsconfig/base.json)                             | Bun CLIs and packages                                |
+| [workspace](tsconfig/workspace.json)                   | monorepo roots                                       |
+| [node](tsconfig/node.json)                             | Node-hosted code, like VS Code or Raycast extensions |
+| [dom](tsconfig/dom.json)                               | browser code that isn't a framework app              |
+| [next](tsconfig/next.json), [vite](tsconfig/vite.json) | apps                                                 |
+
+In `tsconfig.json`:
 
 ```json
 { "extends": "@trenaryja/config/tsconfig/base" }
 ```
 
-## prettier
+## [prettier](prettier.json)
 
 In `package.json`:
 
@@ -79,43 +91,48 @@ In `package.json`:
 { "prettier": "@trenaryja/config/prettier" }
 ```
 
-## Renovate
+## [Renovate](renovate/base.json)
 
-`renovate.json`:
+In `renovate.json`:
 
 ```json
 { "extends": ["github>trenaryja/config//renovate/base"] }
 ```
 
-One grouped update a week, each release at least 3 days old (`minimumReleaseAge`, which `tren update` and doctor honor too), merged automatically once CI passes. Majors wait for your approval on the Dependency Dashboard.
+- One grouped update a week, automerged once CI passes.
+- Each release must be at least 3 days old (`minimumReleaseAge`, which `tren update` and `tren doctor` honor too).
+- Majors wait for your approval on the Dependency Dashboard.
 
-## release-it
+## [release-it](release-it/base.json)
 
-Only if you publish: `bun add -d release-it @release-it/conventional-changelog`. Then in `package.json`:
+Only if you publish.
 
-```json
-{ "release-it": { "extends": "@trenaryja/config/release-it" } }
-```
+1. `bun add -d release-it @release-it/conventional-changelog`
+2. In `package.json`:
 
-A release runs `bun run ci` first, then bumps, tags and opens a GitHub release, from `main` only. It never publishes: the GitHub release starts config's publish workflow through the repo's own `.github/workflows/release.yml`, the file its npm trusted publisher names:
+   ```json
+   { "release-it": { "extends": "@trenaryja/config/release-it" } }
+   ```
 
-```yaml
-on:
-  release:
-    types: [published]
-permissions:
-  contents: read
-  id-token: write
-jobs:
-  publish:
-    uses: trenaryja/config/.github/workflows/release.yml@main
-```
+3. A GitHub Actions workflow in `.github/workflows/release.yml`, the file npm's trusted publisher names:
 
-The release is out once `npm view <package> version` shows it.
+   ```yaml
+   on:
+     release:
+       types: [published]
+   permissions:
+     contents: read
+     id-token: write
+   jobs:
+     publish:
+       uses: trenaryja/config/.github/workflows/release.yml@main
+   ```
 
-## cli
+A release runs `bun run ci`, then bumps, tags and opens a GitHub release, from `main` only. It never publishes itself: the GitHub release triggers `release.yml`, which calls [config's publish workflow](.github/workflows/release.yml). It's out once `npm view <package> version` shows it.
 
-Define a command once in zod; `runCli` turns it into a CLI. `tren` and `bun fleet` run on it.
+## [cli](cli/index.ts)
+
+Define a command once in zod; `runCli` turns it into a CLI. `tren` runs on it.
 
 ```ts
 #!/usr/bin/env bun
@@ -137,7 +154,19 @@ const add = defineCommand({
 await runCli('photos', { add })
 ```
 
-- Each field is a flag (`--album`); `positional` takes bare words, `env` reads a variable, `placeholder` names the value in usage.
-- `--help` and `--json` come free; `--json` prints `run`'s data, anything else prints `text`.
-- A missing field is asked for on a terminal (`choices` lists the options) and refused otherwise, coding agents included.
-- Exits 0 ok, 1 when `failed(data)` says so or `run` throws, 2 on a `Refusal`: a bad flag, a missing field, or a `throw new Refusal(code, cause, repair)` of your own.
+Each field is a flag (`--album`), tuned by `.meta()`:
+
+| Key           | Effect                          |
+| ------------- | ------------------------------- |
+| `positional`  | takes bare words instead        |
+| `env`         | reads the value from a variable |
+| `placeholder` | names the value in usage        |
+
+- `--help` and `--json` are built in. `--json` prints `run`'s data; without it, `text` prints.
+- A missing field is prompted for on a terminal (offering `choices`) and refused everywhere else, coding agents included.
+
+| Exit | When                                                                                           |
+| ---- | ---------------------------------------------------------------------------------------------- |
+| 0    | ok                                                                                             |
+| 1    | `run` throws, or `failed(data)` is true                                                        |
+| 2    | a `Refusal`: a bad flag, a missing field, or your own `throw new Refusal(code, cause, repair)` |
