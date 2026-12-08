@@ -15,15 +15,12 @@ const CACHE = Bun.env.FLEET_LINT_CACHE ?? '/tmp/eslint-fleet-lint.json'
 const DIRECTIVE = '<directive>'
 const LINT_PATH = 'eslint/index.js (working copy)'
 
-/** type-aware lint holds the whole program (measured 2026-10-18: one trivial ui file ~1.3 GB, one googleapis file ~3.2 GB); four repos in parallel took the machine past 10 GB */
-const CAP_KB = {
-	get chunk() {
-		return envNumber('LINT_CHUNK_KB', 2_000_000)
-	},
-	get file() {
-		return envNumber('LINT_FILE_KB', 4_000_000)
-	},
-}
+/**
+ * type-aware lint holds the whole program, so a chunk's RSS tracks the program, not its file count: halving a chunk rarely shrinks it
+ * - measured 2026-12-08: ui's eslint peaks 2.4 GB, health's 3.9 GB; under a 2 GB chunk cap ui respawned 10 times (84 s, vs 33 s at 4 GB)
+ * - measured 2026-10-18: one googleapis file ~3.2 GB; four repos in parallel took the machine past 10 GB
+ */
+const lintCapKb = () => envNumber('LINT_CAP_KB', 5_000_000)
 
 // a fatal parse error carries no position
 const lintMessage = z.object({
@@ -88,7 +85,8 @@ const treeRss = (root: number) => {
 type Batch = { cwd: string; files: readonly string[]; working: boolean; flags: readonly string[] }
 
 /** `undefined` = killed at the cap */
-const runEslint = async ({ cwd, files, working, flags }: Batch, capKb: number) => {
+const runEslint = async ({ cwd, files, working, flags }: Batch) => {
+	const capKb = lintCapKb()
 	const eslintPath = findUp(cwd, 'node_modules/.bin/eslint')
 	if (!eslintPath) throw new Error(`${cwd}: no node_modules/.bin/eslint at or above it; run bun install there`)
 	/** consumers install from npm -> `working` swaps in this repo's eslint config; node, as consumers' eslint shebang runs: bun peaks 2.8GB where node peaks 1.6GB (health/apps/web) */
@@ -123,7 +121,7 @@ const runEslint = async ({ cwd, files, working, flags }: Batch, capKb: number) =
 
 const lintSplit = async (batch: Batch): Promise<{ results: z.infer<typeof lintResults>; unlinted: string[] }> => {
 	const single = batch.files.length === 1
-	const results = await runEslint(batch, single ? CAP_KB.file : CAP_KB.chunk)
+	const results = await runEslint(batch)
 	if (results) return { results, unlinted: [] }
 	if (single) return { results: [], unlinted: [...batch.files] }
 	const [head, tail] = R.splitAt(batch.files, Math.ceil(batch.files.length / 2))
@@ -167,7 +165,7 @@ const lintRepository = async (repository: string, working: boolean, ...flags: re
 			...unlinted.map((file) => ({
 				check: '<unlinted>',
 				path: join(directory, file),
-				message: `over ${CAP_KB.file} KB RSS`,
+				message: `over ${lintCapKb()} KB RSS`,
 			})),
 		)
 	}
@@ -181,7 +179,7 @@ export const scan = async (repos: readonly string[] = [], onProgress?: (done: nu
 	if (unknown.length) throw new Error(`not a consumer: ${unknown.join(', ')}; consumers: ${consumers.join(', ')}`)
 	const targets = repos.length ? R.unique(repos) : consumers
 	console.error(
-		`Scanning ${targets.length} consumers (RSS caps ${CAP_KB.chunk} KB per chunk, ${CAP_KB.file} KB per file): ${targets.join(', ')}\n`,
+		`Scanning ${targets.length} consumers (RSS cap ${lintCapKb()} KB per eslint run): ${targets.join(', ')}\n`,
 	)
 	const out: Scan[] = []
 	onProgress?.(0, targets.length)
