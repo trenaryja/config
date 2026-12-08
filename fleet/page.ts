@@ -38,13 +38,28 @@ const hydrate = () => {
 	}
 }
 
-/** polls while a scan runs; the board is re-rendered whole */
-const load = async () => {
+const REFRESHING =
+	'<span class="loading loading-ring loading-sm text-base-content/40" role="status" aria-label="refreshing" title="refreshing"></span>'
+
+/** a stale board shows at once with a quiet spinner, then the fresh one replaces it; polls while a scan runs, re-rendering whole */
+let rendered = ''
+const load = async (url = '/board'): Promise<void> => {
 	if (!board) return
-	board.innerHTML = await (await fetch('/board')).text()
-	board.ariaBusy = null
-	hydrate()
-	if (board.querySelector('.loading')) setTimeout(() => void load(), 3000)
+	const response = await fetch(url)
+	const html = await response.text()
+	/** an unchanged board keeps the DOM, so an open modal or scroll survives the refresh */
+	if (html === rendered) board.querySelector('[aria-label=refreshing]')?.remove()
+	else {
+		board.innerHTML = rendered = html
+		board.ariaBusy = null
+		hydrate()
+	}
+	const scanning = board.querySelector('.loading')
+	if (response.headers.has('x-stale')) {
+		board.querySelector('h1')?.insertAdjacentHTML('afterend', REFRESHING)
+		return load('/board?fresh')
+	}
+	if (scanning) setTimeout(() => void load('/board?fresh'), 3000)
 }
 
 await load()

@@ -69,7 +69,7 @@ await runCli('bun fleet', {
 	ci,
 	lint,
 	serve: defineCommand({
-		summary: 'the dashboard, on a random localhost port; every load re-audits',
+		summary: 'the dashboard, on a random localhost port; every load shows the last audit and refreshes it',
 		input: {},
 		run: () => {
 			/** a release's age is judged in days, so npm answers a quarter hour old change nothing; a fresh fetch per load drew npm's 429s */
@@ -79,6 +79,12 @@ await runCli('bun fleet', {
 				if (Date.now() - registry.since > REGISTRY_TTL) registry = { cache: npmRegistry(), since: Date.now() }
 				return registry.cache
 			}
+			/** a load answers with the last board while one audit refreshes it: a full audit measured 6.7 s */
+			let shown: string | undefined
+			let refresh: Promise<string> | undefined
+			const render = async () =>
+				(shown = formatBoard(await audit(cached()), await gitAudit(), { scanning, scanError, scannedAt: scannedAt() }))
+			const refreshed = () => (refresh ??= render().finally(() => (refresh = undefined)))
 			const server = Bun.serve({
 				hostname: '127.0.0.1',
 				port: 0,
@@ -86,13 +92,16 @@ await runCli('bun fleet', {
 				idleTimeout: 255,
 				routes: {
 					'/': page,
-					'/board': async () =>
-						new Response(
-							formatBoard(await audit(cached()), await gitAudit(), { scanning, scanError, scannedAt: scannedAt() }),
-							{
-								headers: { 'content-type': 'text/html' },
-							},
-						),
+					/** `?fresh` waits for the refresh; a plain load gets the last board at once, `x-stale` set while a newer one is coming */
+					'/board': async (request) => {
+						const next = refreshed()
+						/** a stale answer leaves the refresh to `?fresh`; a failure no request awaits must not kill the server */
+						next.catch(() => undefined)
+						const stale = shown !== undefined && !new URL(request.url).searchParams.has('fresh')
+						return new Response(stale ? shown : await next, {
+							headers: { 'content-type': 'text/html', ...(stale && { 'x-stale': '1' }) },
+						})
+					},
 					'/scan': {
 						POST: async (request) => {
 							if (!fromOwnPage(request)) return new Response('cross-site', { status: 403 })
@@ -102,7 +111,7 @@ await runCli('bun fleet', {
 					},
 				},
 			})
-			return `fleet audit re-runs on every load: ${server.url.href}`
+			return `fleet dashboard: ${server.url.href}`
 		},
 	}),
 })
