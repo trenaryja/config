@@ -172,6 +172,19 @@ const lintRepository = async (repository: string, working: boolean, ...flags: re
 	return hits
 }
 
+/** a scan is stale once this passes its `scannedAt` */
+const changedAt = (repository: string) => {
+	const root = `${GIT}/${repository}`
+	const mtime = (path: string) => statSync(resolve(root, path), { throwIfNoEntry: false })?.mtimeMs ?? 0
+	return Math.max(
+		Number(git(root, 'log', '-1', '--format=%ct')) * 1000,
+		/** the index moves on every add and checkout, which a commit date alone misses */
+		mtime(git(root, 'rev-parse', '--git-path', 'index')),
+		/** an install moves the plugins both passes lint with, committed or not */
+		mtime('bun.lock'),
+	)
+}
+
 /** named repos merge into the cache and every other entry stays; none named scans every consumer */
 export const scan = async (repos: readonly string[] = [], onProgress?: (done: number, total: number) => void) => {
 	const consumers = await findConsumers()
@@ -184,23 +197,26 @@ export const scan = async (repos: readonly string[] = [], onProgress?: (done: nu
 	const out: Scan[] = []
 	onProgress?.(0, targets.length)
 
+	const cached = await readScans()
 	for (const repository of targets) {
 		/** stamped before linting: a commit landing mid-scan leaves the entry stale */
 		const scannedAt = Date.now()
+		/** the baseline lints with the repo's own install, so only a repo change moves it: a config-only rescan halves the eslint runs */
+		const prior = cached.find((entry) => entry.repo === repository && changedAt(repository) <= entry.scannedAt)
 		/** most consumers aren't green today: raw counts are noise, only the diff vs the installed config means anything */
 		const result = {
 			repo: repository,
-			scannedAt,
+			scannedAt: prior?.scannedAt ?? scannedAt,
 			config: await configHash(),
-			baseline: await lintRepository(repository, false, '--report-unused-disable-directives'),
+			baseline: prior?.baseline ?? (await lintRepository(repository, false, '--report-unused-disable-directives')),
 			working: await lintRepository(repository, true, '--report-unused-disable-directives'),
 		}
-		console.error(`  ${repository}: ${result.working.length} live`)
+		console.error(`  ${repository}: ${result.working.length} live${prior ? ' (baseline reused)' : ''}`)
 		out.push(result)
 		onProgress?.(out.length, targets.length)
 	}
 
-	const kept = repos.length ? (await readScans()).filter((entry) => !targets.includes(entry.repo)) : []
+	const kept = repos.length ? cached.filter((entry) => !targets.includes(entry.repo)) : []
 	const temp = `${CACHE}.${process.pid}.tmp`
 	await Bun.write(temp, JSON.stringify([...kept, ...out], null, 2))
 	await rename(temp, CACHE)
@@ -277,12 +293,7 @@ export const lintCells = async (consumers: readonly string[]) => {
 		const command = rescanCommand([repository])
 		const cached = scans.find((found) => found.repo === repository)
 		if (!cached) return unlint(`never linted: ${repository} is not in ${CACHE}; run ${command}`, repository)
-		const root = `${GIT}/${repository}`
-		const changed = Number(git(root, 'log', '-1', '--format=%ct')) * 1000
-		// the index moves on every add and checkout, which a commit date alone misses
-		const staged =
-			statSync(resolve(root, git(root, 'rev-parse', '--git-path', 'index')), { throwIfNoEntry: false })?.mtimeMs ?? 0
-		if (Math.max(changed, staged) > cached.scannedAt)
+		if (changedAt(repository) > cached.scannedAt)
 			return unlint(`stale: ${repository} changed after its last scan; run ${command}`, repository)
 		return cached.config === config
 			? scanCell(cached)
