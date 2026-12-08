@@ -125,6 +125,17 @@ const renovateSchema = z.object({
 		.default([]),
 })
 
+/** Renovate's name patterns: exact, glob, `/regex/flags`, any of them negated by `!`; an empty list matches all */
+const namesMatch = (patterns: readonly string[], name: string) => {
+	const test = (pattern: string) => {
+		const regex = /^\/(?<source>.+)\/(?<flags>[a-z]*)$/.exec(pattern)?.groups
+		if (regex?.source) return new RegExp(regex.source, regex.flags).test(name)
+		return /[*?[{]/.test(pattern) ? new Bun.Glob(pattern).match(name) : pattern === name
+	}
+	const [negated, positive] = R.partition(patterns, (pattern) => pattern.startsWith('!'))
+	return (positive.length === 0 || positive.some(test)) && negated.every((pattern) => !test(pattern.slice(1)))
+}
+
 export const renovateConfig = async (path: string) => renovateSchema.parse(await readJson(path))
 
 /** an `allowedVersions` hold lives while engines backs it, or its `description` says why; the repo's minimumReleaseAge overrides the preset's, null turning it off */
@@ -200,7 +211,11 @@ const behindIn = async (
 			: undefined
 	}
 	const matching = (dep: string) =>
-		rules.filter((rule) => [...rule.matchDepNames, ...rule.matchPackageNames].includes(dep))
+		rules.filter(
+			(rule) =>
+				rule.matchDepNames.length + rule.matchPackageNames.length > 0 &&
+				[rule.matchDepNames, rule.matchPackageNames].every((patterns) => namesMatch(patterns, dep)),
+		)
 	const blockedBy = (dep: string, version: string) =>
 		matching(dep).filter(
 			(rule) => rule.allowedVersions !== undefined && !Bun.semver.satisfies(version, rule.allowedVersions),
