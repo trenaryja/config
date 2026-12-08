@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import * as R from 'remeda'
-import { messageOf } from '../tren/repo.ts'
+import { messageOf } from '../lib/index.ts'
 import { eachRepo, envNumber, findRepos, GIT } from './discover.ts'
 import { block, type Column, detailsOf, formatTable, type Table, type View } from './table.ts'
 

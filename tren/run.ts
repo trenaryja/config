@@ -2,9 +2,9 @@ import { rm } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import * as R from 'remeda'
 import { z } from 'zod'
-import { type Context, Refusal } from '../cli/index.ts'
 import { GENERATED_GLOBS } from '../eslint/generated-globs.js'
 import { ignoreFiles, unownedPaths } from '../eslint/ignore-files.js'
+import { type Context, Refusal } from '../lib/cli/index.ts'
 import { findUp, git, gitRoot, memberDir, readManifest, spawn } from './repo.ts'
 
 /** from tren's own install, not the repo root, so any linker works */

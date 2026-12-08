@@ -2,9 +2,8 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import ts from 'typescript'
 import { z } from 'zod'
+import { messageOf } from '../lib/index.ts'
 import type { Registry } from './versions.ts'
-
-export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export const findUp = (directory: string, path: string): string | undefined => {
 	const found = join(directory, path)

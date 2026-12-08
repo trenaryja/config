@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { z } from 'zod'
-import { defineCommand, Refusal } from '../cli/index.ts'
+import { defineCommand, Refusal } from '../lib/cli/index.ts'
 import { git } from './repo.ts'
 import { repoRoot } from './run.ts'
 

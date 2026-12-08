@@ -2,7 +2,8 @@ import { basename, dirname, join } from 'node:path'
 import * as R from 'remeda'
 import ts from 'typescript'
 import { z } from 'zod'
-import { defineCommand, Refusal } from '../cli/index.ts'
+import { defineCommand, Refusal } from '../lib/cli/index.ts'
+import { messageOf } from '../lib/index.ts'
 import { formatRules, isGenerated, scan } from './comments.ts'
 import { compilerFindings } from './compiler.ts'
 import { coverageFindings } from './coverage.ts'
@@ -21,7 +22,6 @@ import {
 	formatFiles,
 	type Manifest,
 	manifestsIn,
-	messageOf,
 	readJson,
 	readManifest,
 	readText,

@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as R from 'remeda'
 import { z } from 'zod'
-import { defineCommand } from '../cli/index.ts'
+import { defineCommand } from '../lib/cli/index.ts'
+import { messageOf } from '../lib/index.ts'
 import {
 	CHECKS,
 	DETAILS,
@@ -14,7 +15,6 @@ import {
 	shown,
 	toJson,
 } from '../tren/doctor.ts'
-import { messageOf } from '../tren/repo.ts'
 import { npmRegistry } from '../tren/versions.ts'
 import { eachRepo, findConsumers, GIT } from './discover.ts'
 

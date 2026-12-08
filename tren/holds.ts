@@ -1,7 +1,8 @@
 import { join, resolve } from 'node:path'
 import { z } from 'zod'
+import { messageOf } from '../lib/index.ts'
 import type { Found } from './doctor.ts'
-import { type Ctx, messageOf } from './repo.ts'
+import type { Ctx } from './repo.ts'
 import { npmRegistry, type Registry, renovateConfig } from './versions.ts'
 
 const NAME = String.raw`@?[^\s@]+`

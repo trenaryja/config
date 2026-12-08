@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { runCli } from '../cli/index.ts'
+import { runCli } from '../lib/cli/index.ts'
 import chk from './chk.ts'
 import ci from './ci.ts'
 import clean from './clean.ts'

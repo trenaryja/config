@@ -1,4 +1,4 @@
-import { columnLines } from '../cli/columns.ts'
+import { columnLines } from '../lib/cli/columns.ts'
 
 /** `prefix` shows in the text report only */
 type Line = { text: string; tone: string; prefix?: string }

@@ -1,4 +1,4 @@
-import { defineCommand } from '../cli/index.ts'
+import { defineCommand } from '../lib/cli/index.ts'
 import { runChecks } from './chk.ts'
 import { trackedFiles } from './repo.ts'
 import { eslintArgs, manifest, repoRoot, runSteps, stepsResult } from './run.ts'

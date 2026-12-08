@@ -1,5 +1,5 @@
-import { defineCommand, runCli } from '../cli/index.ts'
-import { messageOf } from '../tren/repo.ts'
+import { defineCommand, runCli } from '../lib/cli/index.ts'
+import { messageOf } from '../lib/index.ts'
 import { npmRegistry } from '../tren/versions.ts'
 import { audit, candidatesDetail, formatText, holdsDetail } from './audit.ts'
 import { ci } from './ci.ts'

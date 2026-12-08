@@ -131,13 +131,20 @@ Only if you publish.
 
 A release runs `bun run ci`, then bumps, tags and opens a GitHub release, from `main` only. It never publishes itself: the GitHub release triggers `release.yml`, which calls [config's publish workflow](.github/workflows/release.yml). It's out once `npm view <package> version` shows it.
 
-## [cli](cli/index.ts)
+## Runtime code
 
-Define a command once in zod; `runCli` turns it into a CLI. `tren` runs on it.
+The import path says where it runs: `@trenaryja/config` ([lib/index.ts](lib/index.ts)) runs anywhere, the browser included, compiled to JS on install since bundlers skip TS in `node_modules`; `@trenaryja/config/server` ([lib/server.ts](lib/server.ts)) ships as TS and needs Bun.
+
+- `messageOf(thrown)` — what a `catch` prints: an `Error`'s message, else the value stringified; never throws.
+- `parseJsonFromSchema(schema, text, source?)` — JSON text parsed against a zod schema; bad JSON or a mismatch throws one readable error, prefixed with `source` when given.
+
+### CLI
+
+Define a command once in zod; `runCli` from `@trenaryja/config/server` turns it into a CLI. `tren` runs on it.
 
 ```ts
 #!/usr/bin/env bun
-import { defineCommand, runCli } from '@trenaryja/config/cli'
+import { defineCommand, runCli } from '@trenaryja/config/server'
 import { z } from 'zod'
 
 const add = defineCommand({

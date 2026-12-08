@@ -1,9 +1,10 @@
 import { dirname, join } from 'node:path'
 import * as R from 'remeda'
 import { z } from 'zod'
+import { messageOf } from '../lib/index.ts'
 import { installedDeps } from './deps.ts'
 import type { Found } from './doctor.ts'
-import { depsOf, messageOf, readJson, readManifest } from './repo.ts'
+import { depsOf, readJson, readManifest } from './repo.ts'
 
 const latestSchema = z.object({
 	version: z.string(),

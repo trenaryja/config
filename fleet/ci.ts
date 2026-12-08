@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import * as R from 'remeda'
 import { z } from 'zod'
-import { defineCommand, Refusal } from '../cli/index.ts'
-import { messageOf, readManifest } from '../tren/repo.ts'
+import { defineCommand, Refusal } from '../lib/cli/index.ts'
+import { messageOf } from '../lib/index.ts'
+import { readManifest } from '../tren/repo.ts'
 import { eachRepo, findConsumers, GIT, manifests } from './discover.ts'
 
 /** measured 2026-10-30, 24 consumers on 10 cores/16 GB: 2 at once 6:50, 4 at once 6:56 with load 40 and free memory near zero; each ci already fans out (turbo, tsc, next) */

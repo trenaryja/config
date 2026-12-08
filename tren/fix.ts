@@ -1,4 +1,4 @@
-import { defineCommand } from '../cli/index.ts'
+import { defineCommand } from '../lib/cli/index.ts'
 import { diagnoseOffline, fixOffline, format, toJson } from './doctor.ts'
 import { gitRoot } from './repo.ts'
 import { eslint, eslintArgs, fmt, run } from './run.ts'

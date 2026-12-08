@@ -1,7 +1,7 @@
 import { existsSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { defineCommand, Refusal } from '../cli/index.ts'
+import { defineCommand, Refusal } from '../lib/cli/index.ts'
 import { removeIgnored } from './clean.ts'
 import { repoRoot, run, stepsResult } from './run.ts'
 

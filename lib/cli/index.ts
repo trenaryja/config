@@ -2,6 +2,7 @@ import * as clack from '@clack/prompts'
 import { parseArgs } from 'node:util'
 import * as R from 'remeda'
 import { z } from 'zod'
+import { messageOf } from '../index.ts'
 import { columnLines } from './columns.ts'
 import { type Command, invalidInput, metaOf, Refusal } from './command.ts'
 
@@ -92,7 +93,7 @@ const rawOf = (argv: readonly string[], fields: readonly Field[]) => {
 			return parseArgs({ args: [...argv], options, allowPositionals: true, strict: true })
 		} catch (error) {
 			if (!(error instanceof Error) || !('code' in error) || error.code !== 'ERR_PARSE_ARGS_UNKNOWN_OPTION')
-				throw misuse(error instanceof Error ? error.message : String(error), 'fix that flag')
+				throw misuse(messageOf(error), 'fix that flag')
 			const unknown = position(
 				(word) => word.startsWith('-') && !Object.hasOwn(options, word.replace(/^--?/, '').split('=', 1)[0] ?? ''),
 			)
@@ -233,9 +234,7 @@ export const runCli = async (name: string, commands: Commands, argv: readonly st
 		const refusal = error instanceof Refusal ? error : undefined
 		const shown = refusal
 			? `${refusal.message}; ${refusal.repair}${refusal.code === 'invalid_input' ? `\nusage: ${usage}` : ''}`
-			: error instanceof Error
-				? error.message
-				: String(error)
+			: messageOf(error)
 		console.error(`${prefix}: ${shown}`)
 		process.exitCode = refusal ? 2 : 1
 	}

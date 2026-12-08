@@ -2,8 +2,8 @@ import { dirname, join } from 'node:path'
 import { styleText } from 'node:util'
 import * as R from 'remeda'
 import { z } from 'zod'
-import { columns } from '../cli/columns.ts'
-import { defineCommand } from '../cli/index.ts'
+import { columns } from '../lib/cli/columns.ts'
+import { defineCommand } from '../lib/cli/index.ts'
 import {
 	depsOf,
 	editJson,

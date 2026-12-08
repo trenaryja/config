@@ -10,7 +10,8 @@
 	"author": "Justin Trenary",
 	"type": "module",
 	"exports": {
-		"./cli": "./cli/index.ts",
+		".": "./lib/dist/index.js",
+		"./server": "./lib/server.ts",
 		"./eslint": "./eslint/index.js",
 		"./prettier": "./prettier.json",
 		"./release-it": "./release-it/base.json",
@@ -21,7 +22,7 @@
 		"tren": "./tren/index.ts"
 	},
 	"files": [
-		"cli",
+		"lib",
 		"eslint",
 		"!eslint/typegen.ts",
 		"prettier.json",
@@ -35,7 +36,7 @@
 		"ci": "bun tren/index.ts ci",
 		"dev": "bun fleet serve",
 		"fix": "bun eslint/typegen.ts && bun tren/index.ts fix",
-		"prepare": "bun eslint/typegen.ts",
+		"prepare": "bun eslint/typegen.ts && tsc --ignoreConfig lib/index.ts --declaration --outDir lib/dist --target esnext --module esnext --skipLibCheck",
 		"release": "GITHUB_TOKEN=$(gh auth token) release-it"
 	},
 	"prettier": "@trenaryja/config/prettier",

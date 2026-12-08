@@ -1,5 +1,5 @@
 import { basename, dirname } from 'node:path'
-import { type Context, defineCommand } from '../cli/index.ts'
+import { type Context, defineCommand } from '../lib/cli/index.ts'
 import { depsOf, trackedFiles } from './repo.ts'
 import { eslint, eslintArgs, fmt, manifest, repoRoot, run, runSteps, stepsResult } from './run.ts'
 
