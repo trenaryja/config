@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import * as R from 'remeda'
 import ts from 'typescript'
 import { z } from 'zod'
@@ -59,24 +59,64 @@ const propertiesOf = (node: ts.Node | undefined) =>
 			}))
 		: []
 
-const WORKSPACE_PRESET = join(import.meta.dir, '../tsconfig/workspace.json')
 const excludeSchema = z.object({ exclude: z.array(z.string()).optional().catch(undefined) })
+const PRESET_DIR = join(import.meta.dir, '../tsconfig')
+const presetSchema = z.object({
+	extends: z.string().optional().catch(undefined),
+	exclude: z.array(z.string()).optional().catch(undefined),
+})
 const CONFIG_DIR = '${configDir}/'
+/** an exclude entry as tsc reads it: relative to the tsconfig's own directory */
+const normal = (entry: string) => entry.replace(CONFIG_DIR, '').replace(/^\.\//, '')
 
-/** the workspace preset's exclude plus each member directory holding TypeScript that it misses, the directory read from `workspaces` up to its first wildcard: derived, so canonical rather than an override */
-const derivedExclude = async (workspaces: readonly string[], files: readonly string[]) => {
-	const preset =
-		excludeSchema.parse(ts.parseConfigFileTextToJson(WORKSPACE_PRESET, await readText(WORKSPACE_PRESET)).config)
-			.exclude ?? []
-	const excluded = preset.map((entry) => entry.replace(CONFIG_DIR, ''))
-	const members = R.unique(
+/** a preset's exclude, inherited through its extends chain as tsc inherits it; recursive, so typed */
+const presetExclude = async (name: string): Promise<string[]> => {
+	const file = join(PRESET_DIR, `${basename(name, '.json')}.json`)
+	const raw = await readText(file)
+	if (!raw) return []
+	const { extends: parent, exclude } = presetSchema.parse(ts.parseConfigFileTextToJson(file, raw).config)
+	return exclude ?? (parent ? presetExclude(parent) : [])
+}
+
+/** each member directory holding TypeScript that the workspace preset's exclude misses, read from `workspaces` up to its first wildcard */
+const workspaceMembers = (workspaces: readonly string[], preset: readonly string[], files: readonly string[]) =>
+	R.unique(
 		workspaces.map((glob) => R.takeWhile(glob.split('/'), (segment) => !segment.includes('*')).join('/')),
 	).filter(
 		(dir) =>
-			excluded.every((parent) => parent !== dir && !within(parent, dir)) &&
+			preset.map(normal).every((parent) => parent !== dir && !within(parent, dir)) &&
 			files.some((file) => within(dir, file) && /\.[cm]?tsx?$/.test(file)),
 	)
-	return { preset, derived: [...preset, ...members.map((dir) => `${CONFIG_DIR}${dir}`)], members }
+
+/** each tsconfig below this one is its own project, checked under its own settings, so this one excludes what it includes: the whole directory, or its `include` */
+const nestedProjects = async (root: string, path: string, files: readonly string[]) => {
+	const directory = dirname(path)
+	const projects = files
+		.filter((file) => basename(file) === 'tsconfig.json' && file !== path && within(directory, file))
+		.map(dirname)
+	const outermost = projects.filter((dir) => projects.every((other) => other === dir || !within(other, dir)))
+	const entries = await Promise.all(
+		outermost.map(async (dir) => {
+			const file = join(dir, 'tsconfig.json')
+			const { include } = z
+				.object({ include: z.array(z.string()).optional().catch(undefined) })
+				.parse(ts.parseConfigFileTextToJson(file, await readText(join(root, file))).config)
+			const project = relative(directory, dir)
+			return include ? include.map((pattern) => join(project, normal(pattern))) : [project]
+		}),
+	)
+	return entries.flat()
+}
+
+/** the preset's exclude plus what this tsconfig must add to it, workspace members or nested projects: derived, so canonical rather than an override */
+const derivedExclude = async ({ root, files }: Ctx, path: string, raw: string, manifest: Manifest) => {
+	const name = presetOf(raw)
+	const preset = name === 'none' ? [] : await presetExclude(name)
+	const added =
+		manifest.workspaces && name === 'workspace'
+			? workspaceMembers(manifest.workspaces, preset, files)
+			: await nestedProjects(root, path, files)
+	return { added, derived: [...preset, ...added.map((entry) => `${CONFIG_DIR}${entry}`)] }
 }
 
 const tsconfigMessages = (raw: string, isNodeHosted: boolean, isSelf: boolean, exclude?: readonly string[]) => {
@@ -114,8 +154,8 @@ const tsconfigMessages = (raw: string, isNodeHosted: boolean, isSelf: boolean, e
 
 const isSameSet = (value: unknown, expected: readonly string[]) =>
 	R.isArray(value) &&
-	value.length === expected.length &&
-	new Set(value).symmetricDifference(new Set(expected)).size === 0
+	value.every(R.isString) &&
+	new Set(value.map(normal)).symmetricDifference(new Set(expected.map(normal))).size === 0
 
 const isCanonicalImport = (node: ts.Statement) =>
 	ts.isImportDeclaration(node) &&
@@ -178,23 +218,25 @@ const placeOf = (manifestPath: string) => {
 	return { isRoot: directory === '.', at: (name: string) => join(directory, name) }
 }
 
-export const tsconfigFindings = async ({ root, files }: Ctx, manifestPath: string, manifest: Manifest) => {
+export const tsconfigFindings = async (ctx: Ctx, manifestPath: string, manifest: Manifest) => {
+	const { root, files } = ctx
 	const path = placeOf(manifestPath).at('tsconfig.json')
 	if (!files.includes(path)) return []
 	const isNodeHosted = Boolean(manifest.engines.vscode ?? manifest.dependencies['@raycast/api'])
 	const raw = await readText(join(root, path))
-	const { preset, derived, members } =
-		manifest.workspaces && presetOf(raw) === 'workspace'
-			? await derivedExclude(manifest.workspaces, files)
-			: { preset: [], derived: [], members: [] }
-	const current = new Set(excludeSchema.parse(ts.parseConfigFileTextToJson(path, raw).config).exclude ?? preset)
-	const missing = members.filter((dir) => !current.has(`${CONFIG_DIR}${dir}`))
+	const { added, derived } = await derivedExclude(ctx, path, raw, manifest)
+	const declared = excludeSchema.parse(ts.parseConfigFileTextToJson(path, raw).config).exclude
+	const current = new Set((declared ?? derived.slice(0, derived.length - added.length)).map(normal))
+	const missing = derived.map(normal).filter((entry) => !current.has(entry))
+	/** only dropped entries are repaired; an extra one is an override the reason check judges */
+	const fixable =
+		added.length > 0 && missing.length > 0 && [...current].every((entry) => derived.map(normal).includes(entry))
 	return [
-		...tsconfigMessages(raw, isNodeHosted, manifest.name === self.name, members.length > 0 ? derived : undefined),
-		...(missing.length > 0
+		...tsconfigMessages(raw, isNodeHosted, manifest.name === self.name, added.length > 0 ? derived : undefined),
+		...(fixable
 			? [
 					{
-						message: `exclude misses workspace members ${missing.join(', ')}, so the root tsc checks them under its own settings`,
+						message: `exclude misses ${missing.join(', ')}, which the preset excludes or another project checks under its own settings`,
 						fix: editJson(root, path, (json) => (json.exclude = derived)),
 					},
 				]

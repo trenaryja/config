@@ -1,4 +1,16 @@
 {
 	"extends": "./tsconfig/base.json",
-	"exclude": ["fleet/page.ts"] // a browser page: fleet/tsconfig.json checks it with DOM globals, which base leaves out
+	"exclude": [
+		"${configDir}/**/dist",
+		"${configDir}/**/target",
+		"${configDir}/**/build",
+		"${configDir}/**/out",
+		"${configDir}/**/coverage",
+		"${configDir}/**/test-results",
+		"${configDir}/**/playwright-report",
+		"${configDir}/**/blob-report",
+		"${configDir}/**/storybook-static",
+		"${configDir}/**/DerivedData",
+		"${configDir}/fleet/page.ts"
+	]
 }
