@@ -1,0 +1,8 @@
+{
+	"$schema": "https://json.schemastore.org/tsconfig",
+	"extends": "./base.json",
+	"compilerOptions": {
+		"lib": ["ESNext", "WebWorker"], // a Web Worker's globals (self, postMessage), not the page's DOM
+		"types": [] // a worker has no `Bun` global; replaces base's "bun"
+	}
+}

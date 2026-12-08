@@ -75,6 +75,7 @@ export default defineConfig({ files: ['scripts/**'], rules: { complexity: ['erro
 | [workspace](tsconfig/workspace.json)                   | monorepo roots                                       |
 | [node](tsconfig/node.json)                             | Node-hosted code, like VS Code or Raycast extensions |
 | [dom](tsconfig/dom.json)                               | browser code that isn't a framework app              |
+| [worker](tsconfig/worker.json)                         | Web Worker scripts                                   |
 | [next](tsconfig/next.json), [vite](tsconfig/vite.json) | apps                                                 |
 
 In `tsconfig.json`:
