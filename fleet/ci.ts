@@ -92,6 +92,12 @@ const check = async (repository: string, tarball: string, pkg: string, branch?: 
 			[worktree, ci],
 		)
 		if (!red) return row('ok')
+		/** the packed copy carries the published version's number, so `bun install` would keep it as already installed and the baseline would test the candidate twice */
+		await Promise.all(
+			[worktree, ...targets.map(({ directory }) => directory)].map((directory) =>
+				rm(join(directory, 'node_modules', pkg), { recursive: true, force: true }),
+			),
+		)
 		const baseline = await steps(
 			[worktree, ['git', 'checkout', '--', '.']],
 			[worktree, ['bun', 'install']],
