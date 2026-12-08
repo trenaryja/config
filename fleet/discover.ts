@@ -56,13 +56,12 @@ export const findRepos = async () => {
 	})
 }
 
-/** every repo with a root package.json must consume this package; a repo with only nested manifests is exempt; a tracked one deleted from disk still counts, so it shows as a finding instead of vanishing */
+/** every repo with a root package.json must consume this package, this one included as its own consumer; a repo with only nested manifests is exempt; a tracked one deleted from disk still counts, so it shows as a finding instead of vanishing */
 export const findPackageRepos = async () =>
 	(await findRepos()).filter(
 		(name) =>
-			name !== SELF &&
-			(Boolean(statSync(`${GIT}/${name}/package.json`, { throwIfNoEntry: false })) ||
-				trackedFiles(`${GIT}/${name}`).includes('package.json')),
+			Boolean(statSync(`${GIT}/${name}/package.json`, { throwIfNoEntry: false })) ||
+			trackedFiles(`${GIT}/${name}`).includes('package.json'),
 	)
 
 export const findConsumers = async (pkg = self.name, ownRepo = SELF) => {
