@@ -8,6 +8,8 @@ import { depsOf, messageOf, readJson, readManifest } from './repo.ts'
 const latestSchema = z.object({
 	version: z.string(),
 	deprecated: z.string().optional(),
+	dependencies: z.record(z.string(), z.string()).default({}),
+	peerDependencies: z.record(z.string(), z.string()).default({}),
 })
 /** npm answers a burst with 429 and a Retry-After; a fleet audit asks for hundreds of packages at once */
 const IN_FLIGHT = 16
@@ -115,6 +117,7 @@ const renovateSchema = z.object({
 			z.object({
 				matchDepNames: z.array(z.string()).default([]),
 				matchPackageNames: z.array(z.string()).default([]),
+				matchDatasources: z.array(z.string()).default([]),
 				allowedVersions: z.string().optional(),
 				description: z.string().optional(),
 			}),
@@ -122,7 +125,7 @@ const renovateSchema = z.object({
 		.default([]),
 })
 
-const renovateConfig = async (path: string) => renovateSchema.parse(await readJson(path))
+export const renovateConfig = async (path: string) => renovateSchema.parse(await readJson(path))
 
 /** an `allowedVersions` hold lives while engines backs it, or its `description` says why; the repo's minimumReleaseAge overrides the preset's, null turning it off */
 const renovatePolicy = async (root: string) => {

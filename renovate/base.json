@@ -28,7 +28,7 @@
 			"pinDigests": false
 		},
 		{
-			"description": "typescript-eslint needs the `typescript` JS API, which TS 7 lacks; drop once a typescript-eslint release supports TS 7.1 (typescript-eslint#12803)",
+			"description": "typescript-eslint needs the `typescript` JS API, which TS 7 lacks, and 8.73's EXPERIMENTAL_backend is opt-in only; drop once typescript-eslint admits typescript@7.0.0",
 			"matchDepNames": ["typescript"],
 			"allowedVersions": "<7"
 		}

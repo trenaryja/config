@@ -6,6 +6,7 @@ import { defineCommand, Refusal } from '../cli/index.ts'
 import { formatRules, isGenerated, scan } from './comments.ts'
 import { compilerFindings } from './compiler.ts'
 import { typesMajorFindings, unusedDeps } from './deps.ts'
+import { holdTriggerFindings } from './holds.ts'
 import { defaultImportFindings } from './imports.ts'
 import { eslintConfigFindings, packageFindings, tsconfigFindings } from './presets.ts'
 import {
@@ -208,6 +209,7 @@ const REGISTRY = [
 	),
 	entry('env', 'none', 'package', eachManifest(envFindings)),
 	entry('eslint-config', 'none', 'eslint', eachManifest(eslintConfigFindings)),
+	entry('hold-triggers', 'registry', 'deps', holdTriggerFindings),
 	entry('package', 'none', 'package', eachManifest(packageFindings)),
 	entry('renovate', 'none', 'deps', async ({ root }) => {
 		const path = 'renovate.json'
@@ -368,7 +370,7 @@ export const SELECT_INPUT = {
 
 export const DETAILS = `Checks: ${CHECKS.join(', ')}. No check named runs them all, the remote ones only with --remote.
 
-A hold reports but passes. A deviation with a reason holds, one without fails: a disable takes -- why, a tsconfig or eslint.config override a comment above, inside or beside it. Comment rules (cut fails, review holds):
+A hold reports but passes. A deviation with a reason holds, one without fails: a disable takes -- why, a tsconfig or eslint.config override a comment above, inside or beside it. A Renovate hold whose description says 'drop once <pkg> admits <dep>@<version>' or 'drop once <pkg> ships past <version>' fails once npm, or Docker Hub for a docker rule, shows it happened. A release still inside minimumReleaseAge prints as wait and passes. Comment rules (cut fails, review holds):
 ${formatRules()}
 
 Skip a file's comments: comment-audit=off in .gitattributes.`
