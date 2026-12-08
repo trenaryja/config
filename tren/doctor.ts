@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { defineCommand, Refusal } from '../cli/index.ts'
 import { formatRules, isGenerated, scan } from './comments.ts'
 import { compilerFindings } from './compiler.ts'
+import { coverageFindings } from './coverage.ts'
 import { typesMajorFindings, unusedDeps } from './deps.ts'
 import { holdTriggerFindings } from './holds.ts'
 import { defaultImportFindings } from './imports.ts'
@@ -188,6 +189,7 @@ const REGISTRY = [
 		})),
 	),
 	entry('compiler', 'none', 'package', eachManifest(compilerFindings)),
+	entry('coverage', 'none', 'tsconfig', (ctx) => Promise.resolve(coverageFindings(ctx))),
 	entry('default-imports', 'none', 'deps', defaultImportFindings),
 	entry('deps-latest', 'registry', 'deps', async ({ root, manifests, registry, ignoreReleaseAge }) => {
 		const { behind, unknown, holds, deprecated, waiting } = await behindFindings(root, manifests, {
