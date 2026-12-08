@@ -5,7 +5,8 @@ import { z } from 'zod'
 import { defineCommand, Refusal } from '../cli/index.ts'
 import { formatRules, isGenerated, scan } from './comments.ts'
 import { compilerFindings } from './compiler.ts'
-import { unusedDeps } from './deps.ts'
+import { typesMajorFindings, unusedDeps } from './deps.ts'
+import { defaultImportFindings } from './imports.ts'
 import { eslintConfigFindings, packageFindings, tsconfigFindings } from './presets.ts'
 import {
 	CODE,
@@ -185,6 +186,7 @@ const REGISTRY = [
 		})),
 	),
 	entry('compiler', 'none', 'package', eachManifest(compilerFindings)),
+	entry('default-imports', 'none', 'deps', defaultImportFindings),
 	entry('deps-latest', 'registry', 'deps', async ({ root, manifests, registry }) => {
 		const { behind, unknown, holds, deprecated, waiting } = await behindFindings(root, manifests, { registry })
 		return [...behind, ...holds, ...deprecated, ...unknown, ...waiting]
@@ -240,6 +242,7 @@ const REGISTRY = [
 		]
 	}),
 	entry('tsconfig', 'none', 'tsconfig', eachManifest(tsconfigFindings)),
+	entry('types-major', 'none', 'deps', eachManifest(typesMajorFindings)),
 	entry('unused', 'none', 'deps', unusedDeps),
 	entry('vercel-env', 'vercel', 'package', async (ctx) => (await vercelFindings(ctx)).env),
 	entry('vercel-git', 'vercel', 'package', async (ctx) => (await vercelFindings(ctx)).git),

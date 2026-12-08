@@ -61,6 +61,28 @@ const typedPackage = (dep: string) => {
 	return name.includes('__') ? `@${name.replace('__', '/')}` : name
 }
 
+const major = (version: string) => version.split('.', 1)[0]
+
+/** DefinitelyTyped versions `@types/x` by x's major.minor, so another major describes another API */
+export const typesMajorFindings = async ({ root }: Ctx, manifest: string, pkg: Manifest) => {
+	const directory = join(root, dirname(manifest))
+	const found = await Promise.all(
+		R.keys(depsOf(pkg))
+			.filter((dep) => dep.startsWith('@types/'))
+			.map(async (dep) => {
+				const target = typedPackage(dep)
+				const [types, typed] = await Promise.all([installed(directory, dep), installed(directory, target)])
+				if (!types?.version || !typed?.version || ownTypes(typed) || major(types.version) === major(typed.version))
+					return []
+				return {
+					path: manifest,
+					message: `${dep} ${types.version} describes ${target} ${major(types.version)}, but ${typed.version} is installed: declare the module locally and drop ${dep}`,
+				}
+			}),
+	)
+	return found.flat()
+}
+
 /** any quoted local path, not just import statements: plugin-react loads babel-plugin-react-compiler via `import.meta.resolve('#babelPreset')` */
 const LOCAL_PATH = /['"]((?:\.\.?\/|#)[^'"\s]+)['"]/g
 const PACKAGE_ROOT = /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+\//
