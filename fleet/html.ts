@@ -11,6 +11,7 @@ import {
 	scheduledDetail,
 	waitingDetail,
 } from './audit.ts'
+import { type GateRow, MARK, refLabel } from './ci.ts'
 import { byStatus, GIT_TABLE, type RepositoryGit, totals } from './git.ts'
 import { escape, modal, renderTable } from './table.ts'
 
@@ -24,11 +25,51 @@ const detailStat = (title: string, detail: Parameters<typeof modal>[0], tone: st
 		tone,
 	)
 
+/** the release gate the dashboard's button runs; rows fill in as repos finish */
+export type GateState = { running?: string; error?: string; rows?: GateRow[]; ref?: string; startedAt?: Date }
+
+const GATE_TONE: Record<GateRow['status'], string> = {
+	ok: 'badge-success',
+	hold: 'badge-info',
+	fail: 'badge-error',
+	error: 'badge-warning',
+}
+
+const releasePanel = ({ running, error, rows = [], ref, startedAt }: GateState) => {
+	const counts = R.countBy(rows, (row) => row.status)
+	return `<form method="post" action="/ci" class="flex flex-wrap items-center gap-2">
+<input name="ref" class="input input-sm w-56" placeholder="branch to test, else HEAD" value="${escape(ref ?? '')}" ${running ? 'disabled' : ''}>
+<button class="btn btn-sm btn-primary" ${running ? 'disabled' : ''} title="bun fleet ci${ref ? ` --ref ${escape(ref)}` : ''}">${running ? `<span class="loading loading-spinner loading-xs"></span>gating ${running}` : 'run release gate'}</button>
+<span class="text-sm text-base-content/60">${startedAt ? `started ${startedAt.toLocaleString()}` : 'not run since the dashboard started'}</span>
+${error ? `<span class="badge badge-error badge-soft">gate failed: ${escape(error)}</span>` : ''}</form>
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3">${R.keys(MARK)
+		.map((status) => stat(status, counts[status] ?? 0, GATE_TONE[status].replace('badge-', 'text-')))
+		.join('')}</div>
+${
+	rows.length
+		? `<ul class="card bg-base-100 border border-base-content/10 shadow-md mt-3 divide-y divide-base-content/10">${R.sortBy(
+				rows,
+				(row) => row.repo,
+			)
+				.map(
+					(row) =>
+						`<li class="flex flex-wrap items-center gap-2 p-2"><span class="badge badge-soft ${GATE_TONE[row.status]}">${row.status}</span><span class="font-mono grow">${escape(row.repo)}<span class="text-base-content/50">${escape(refLabel(row))}</span></span>${row.tail ? modal({ title: row.repo, lines: [], raw: row.tail }, 'output') : ''}</li>`,
+				)
+				.join('')}</ul>`
+		: ''
+}`
+}
+
 /** the board's markup; the shell page fetches it, so the bundle never needs the data */
 export const formatBoard = (
 	rows: readonly Row[],
 	gitRows: readonly RepositoryGit[],
-	{ scanning, scanError, scannedAt }: { scanning?: string; scanError?: string; scannedAt?: Date } = {},
+	{
+		scanning,
+		scanError,
+		scannedAt,
+		release = {},
+	}: { scanning?: string; scanError?: string; scannedAt?: Date; release?: GateState } = {},
 ) => {
 	const { unpushed, unlinked, clean } = totals(gitRows)
 	const offCount = (kind: Kind) => rows.filter((row) => !isClean(row.cells[kind])).length
@@ -46,5 +87,7 @@ ${renderTable(CANONICAL, rows)}</div>
 <div role="tabpanel" class="tab-content bg-base-200 border-base-300 rounded-box p-3 sm:p-4"><div class="grid grid-cols-3 gap-3">
 ${stat('unpushed', unpushed, 'text-warning')}${stat('unlinked', unlinked, 'text-error')}${stat('clean', `${clean}/${gitRows.length}`, 'text-success')}</div>
 ${renderTable(GIT_TABLE, byStatus(gitRows))}</div>
+<input type="radio" name="board" role="tab" class="tab" aria-label="release">
+<div role="tabpanel" class="tab-content bg-base-200 border-base-300 rounded-box p-3 sm:p-4">${releasePanel(release)}</div>
 </div>`
 }

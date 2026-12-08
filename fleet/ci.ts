@@ -61,15 +61,26 @@ const ciCommand = async (worktree: string) =>
 		? ['bun', 'run', 'ci']
 		: ['bun', 'run', 'tren', 'ci']
 
-const MARK = { ok: '✓', hold: 'hold', fail: '✗', error: 'error' }
+export const MARK = { ok: '✓', hold: 'hold', fail: '✗', error: 'error' }
 
 /** red with the working copy is a pre-existing hold only when the installed version fails with every same failure line: an older red elsewhere must not mask a new one */
-const check = async (repository: string, tarball: string, pkg: string) => {
-	const row = (status: keyof typeof MARK, output = '') => ({ repo: repository, status, tail: output })
+const check = async (repository: string, tarball: string, pkg: string, branch?: string) => {
 	const root = `${GIT}/${repository}`
+	/** a branch with nothing HEAD lacks would test older code than HEAD, so only one carrying its own commits stands in */
+	const counted =
+		branch && (await shell(root, ['git', 'rev-list', '--left-right', '--count', `HEAD...refs/heads/${branch}`]))
+	const [behind = 0, ahead = 0] = counted && !counted.code ? counted.output.trim().split(/\s+/).map(Number) : []
+	const ref = branch && ahead > 0 ? branch : 'HEAD'
+	const row = (status: keyof typeof MARK, output = '') => ({
+		repo: repository,
+		ref,
+		behind: ref === 'HEAD' ? 0 : behind,
+		status,
+		tail: output,
+	})
 	const worktree = await mkdtemp(join(tmpdir(), 'fleet-ci-'))
 	try {
-		const added = await shell(root, ['git', 'worktree', 'add', '--detach', worktree, 'HEAD'])
+		const added = await shell(root, ['git', 'worktree', 'add', '--detach', worktree, ref])
 		if (added.code) return row('error', tail(added.output))
 		const targets = await declaring(worktree, repository, pkg)
 		if (targets.length === 0) return row('error', `no package.json declares ${pkg} as a dependency`)
@@ -97,58 +108,83 @@ const check = async (repository: string, tarball: string, pkg: string) => {
 	}
 }
 
+const GATE_INPUT = {
+	repos: z.array(z.string()).default([]).meta({ positional: true, placeholder: 'repo' }),
+	jobs: z.number().int().min(1).default(JOBS).meta({ placeholder: 'n' }).describe('repos at once'),
+	package: z
+		.string()
+		.optional()
+		.meta({ placeholder: 'dir' })
+		.describe('directory of the package to pack (default config)'),
+	ref: z
+		.string()
+		.optional()
+		.meta({ placeholder: 'branch' })
+		.describe(
+			"a local branch to test in place of HEAD wherever it carries commits HEAD lacks: a consumer's fixes for the release, committed without the version bump; a row says how far behind HEAD it is",
+		),
+}
+
+export type GateRow = Awaited<ReturnType<typeof check>>
+
+/** where a row's code came from, empty for HEAD: a branch behind HEAD is tested without HEAD's newer commits */
+export const refLabel = ({ ref, behind }: GateRow) =>
+	ref === 'HEAD' ? '' : ` @ ${ref}${behind ? ` (${behind} behind HEAD)` : ''}`
+
+/** the gate itself, for the CLI and the dashboard alike; `onRow` hears each repo as it finishes */
+export const gate = async (
+	{ repos = [], jobs = JOBS, package: directory, ref }: Partial<z.output<z.ZodObject<typeof GATE_INPUT>>>,
+	onRow: (row: GateRow, done: number, total: number) => void = () => undefined,
+) => {
+	const root = resolve(directory ?? join(import.meta.dir, '..'))
+	const pkg = (await readManifest(join(root, 'package.json')).catch(R.doNothing()))?.name
+	if (!pkg)
+		throw new Refusal(
+			'invalid_input',
+			`--package ${directory}: no package.json with a name there`,
+			"pass the package's directory",
+		)
+	const consumers = await findConsumers(pkg, basename(root))
+	const unknown = repos.filter((name) => !consumers.includes(name))
+	if (unknown.length > 0)
+		throw new Refusal(
+			'invalid_input',
+			`not a consumer of ${pkg}: ${unknown.join(', ')}`,
+			`valid: ${consumers.join(', ')}`,
+		)
+	const targets = repos.length > 0 ? repos : consumers
+	const scratch = await mkdtemp(join(tmpdir(), 'fleet-ci-pack-'))
+	try {
+		const tarball = join(scratch, 'package.tgz')
+		const packed = await shell(root, ['bun', 'pm', 'pack', '--quiet', '--filename', tarball])
+		if (packed.code) throw new Error(`bun pm pack failed:\n${tail(packed.output)}`)
+		let done = 0
+		return await eachRepo(
+			targets,
+			async (repository) => {
+				const row = await check(repository, tarball, pkg, ref)
+				onRow(row, ++done, targets.length)
+				return row
+			},
+			jobs,
+		)
+	} finally {
+		await rm(scratch, { recursive: true, force: true })
+	}
+}
+
 /** the pre-release gate: every consumer's ci against the package as it would publish, vs the version it has installed */
 export const ci = defineCommand({
 	summary: "pre-release gate: every consumer's ci against the packed working copy, regressions vs pre-existing reds",
-	returns: '[{ repo, status, tail }], one per repo',
-	input: {
-		repos: z.array(z.string()).default([]).meta({ positional: true, placeholder: 'repo' }),
-		jobs: z.number().int().min(1).default(JOBS).meta({ placeholder: 'n' }).describe('repos at once'),
-		package: z
-			.string()
-			.optional()
-			.meta({ placeholder: 'dir' })
-			.describe('directory of the package to pack (default config)'),
-	},
-	description: `Packs the package's working copy once, then per consumer: a detached worktree of HEAD (the checkout itself is never touched), the tarball installed wherever it is declared, then its ci script (or tren ci).\nRed with the tarball: a regression, unless the installed version fails with every same failure line too, which is a pre-existing hold.\nA repo that cannot be tested is an error row and fails the run.`,
-	run: async ({ repos, jobs, package: directory }) => {
-		const root = resolve(directory ?? join(import.meta.dir, '..'))
-		const pkg = (await readManifest(join(root, 'package.json')).catch(R.doNothing()))?.name
-		if (!pkg)
-			throw new Refusal(
-				'invalid_input',
-				`--package ${directory}: no package.json with a name there`,
-				"pass the package's directory",
-			)
-		const consumers = await findConsumers(pkg, basename(root))
-		const unknown = repos.filter((name) => !consumers.includes(name))
-		if (unknown.length > 0)
-			throw new Refusal(
-				'invalid_input',
-				`not a consumer of ${pkg}: ${unknown.join(', ')}`,
-				`valid: ${consumers.join(', ')}`,
-			)
-		const scratch = await mkdtemp(join(tmpdir(), 'fleet-ci-pack-'))
-		try {
-			const tarball = join(scratch, 'package.tgz')
-			const packed = await shell(root, ['bun', 'pm', 'pack', '--quiet', '--filename', tarball])
-			if (packed.code) throw new Error(`bun pm pack failed:\n${tail(packed.output)}`)
-			const rows = await eachRepo(
-				repos.length > 0 ? repos : consumers,
-				async (repository) => {
-					const row = await check(repository, tarball, pkg)
-					console.error(
-						`${MARK[row.status].padEnd(5)} ${row.repo}${row.tail ? `\n${row.tail.replaceAll(/^/gm, ' '.repeat(8))}` : ''}`,
-					)
-					return row
-				},
-				jobs,
-			)
-			return rows
-		} finally {
-			await rm(scratch, { recursive: true, force: true })
-		}
-	},
+	returns: '[{ repo, ref, behind, status, tail }], one per repo',
+	input: GATE_INPUT,
+	description: `Packs the package's working copy once, then per consumer: a detached worktree of HEAD, or of --ref where that branch carries commits HEAD lacks (the checkout itself is never touched), the tarball installed wherever it is declared, then its ci script (or tren ci).\nRed with the tarball: a regression, unless the installed version fails with every same failure line too, which is a pre-existing hold.\nA repo that cannot be tested is an error row and fails the run.`,
+	run: (input) =>
+		gate(input, (row) =>
+			console.error(
+				`${MARK[row.status].padEnd(5)} ${row.repo}${refLabel(row)}${row.tail ? `\n${row.tail.replaceAll(/^/gm, ' '.repeat(8))}` : ''}`,
+			),
+		),
 	text: (rows) => {
 		const counts = R.countBy(rows, (row) => row.status)
 		return `${rows.length} repos: ${R.keys(MARK)

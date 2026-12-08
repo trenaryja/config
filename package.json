@@ -86,7 +86,7 @@
 			"before:init": [
 				"bun run ci",
 				"bun tren/index.ts doctor --ignore-release-age",
-				"bun fleet ci",
+				"bun fleet ci --ref config-next",
 				"bun fleet holds"
 			]
 		}

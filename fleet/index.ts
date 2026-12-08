@@ -2,10 +2,10 @@ import { defineCommand, runCli } from '../lib/cli/index.ts'
 import { messageOf } from '../lib/index.ts'
 import { npmRegistry } from '../tren/versions.ts'
 import { audit, candidatesDetail, formatText, holdsDetail } from './audit.ts'
-import { ci } from './ci.ts'
+import { ci, gate, type GateRow } from './ci.ts'
 import { doctor } from './doctor.ts'
 import { formatGit, gitAudit } from './git.ts'
-import { formatBoard } from './html.ts'
+import { formatBoard, type GateState } from './html.ts'
 import page from './index.html'
 import { lint, scan, scannedAt } from './lint.ts'
 import { block } from './table.ts'
@@ -86,9 +86,27 @@ await runCli('bun fleet', {
 			}
 			/** a load answers with the last board while one audit refreshes it: a full audit measured 6.7 s */
 			let shown: string | undefined
+			/** the release gate a button started: one at a time, its last result kept until the server stops */
+			const release: GateState = {}
+			const startGate = (ref: string | undefined) => {
+				if (release.running) return
+				const rows: GateRow[] = []
+				Object.assign(release, { running: '0/?', error: undefined, rows, ref, startedAt: new Date() })
+				void gate({ ref }, (row, done, total) => {
+					rows.push(row)
+					release.running = `${done}/${total}`
+				})
+					.catch((error: unknown) => (release.error = messageOf(error)))
+					.finally(() => (release.running = undefined))
+			}
 			let refresh: Promise<string> | undefined
 			const render = async () =>
-				(shown = formatBoard(await audit(cached()), await gitAudit(), { scanning, scanError, scannedAt: scannedAt() }))
+				(shown = formatBoard(await audit(cached()), await gitAudit(), {
+					scanning,
+					scanError,
+					scannedAt: scannedAt(),
+					release,
+				}))
 			const refreshed = () => (refresh ??= render().finally(() => (refresh = undefined)))
 			const server = Bun.serve({
 				hostname: '127.0.0.1',
@@ -106,6 +124,16 @@ await runCli('bun fleet', {
 						return new Response(stale ? shown : await next, {
 							headers: { 'content-type': 'text/html', ...(stale && { 'x-stale': '1' }) },
 						})
+					},
+					'/ci': {
+						POST: async (request) => {
+							if (!fromOwnPage(request)) return new Response('cross-site', { status: 403 })
+							startGate(new URLSearchParams(await request.text()).get('ref')?.trim() || undefined)
+							return Response.redirect(
+								`${new URL(request.headers.get('referer') ?? '/', request.url).pathname}?tab=release`,
+								303,
+							)
+						},
 					},
 					'/scan': {
 						POST: async (request) => {
