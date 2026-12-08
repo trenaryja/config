@@ -53,7 +53,7 @@ ${
 			)
 				.map(
 					(row) =>
-						`<li class="flex flex-wrap items-center gap-2 p-2"><span class="badge badge-soft ${GATE_TONE[row.status]}">${row.status}</span><span class="font-mono grow">${escape(row.repo)}<span class="text-base-content/50">${escape(refLabel(row))}</span></span>${row.tail ? modal({ title: row.repo, lines: [], raw: row.tail }, 'output') : ''}</li>`,
+						`<li class="flex flex-wrap items-center gap-2 p-2"><span class="badge badge-soft ${GATE_TONE[row.status]}">${row.status}</span><span class="font-mono grow">${escape(row.repo)}<span class="text-base-content/50">${escape(refLabel(row))}</span></span>${row.tail ? modal({ title: row.repo, lines: row.log ? [{ text: `whole output: ${row.log}`, tone: 'text-base-content/60' }] : [], raw: row.tail }, 'output') : ''}</li>`,
 				)
 				.join('')}</ul>`
 		: ''

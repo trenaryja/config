@@ -71,13 +71,20 @@ const check = async (repository: string, tarball: string, pkg: string, branch?: 
 		branch && (await shell(root, ['git', 'rev-list', '--left-right', '--count', `HEAD...refs/heads/${branch}`]))
 	const [behind = 0, ahead = 0] = counted && !counted.code ? counted.output.trim().split(/\s+/).map(Number) : []
 	const ref = branch && ahead > 0 ? branch : 'HEAD'
-	const row = (status: keyof typeof MARK, output = '') => ({
+	/** a red's whole output outlives the run in `log`: a tail too short to name a cause once left a red unexplained */
+	const row = (status: keyof typeof MARK, output = '', log?: string) => ({
 		repo: repository,
 		ref,
 		behind: ref === 'HEAD' ? 0 : behind,
 		status,
 		tail: output,
+		log,
 	})
+	const keep = async (output: string) => {
+		const path = join(tmpdir(), 'fleet-ci-logs', `${repository}.log`)
+		await Bun.write(path, output)
+		return path
+	}
 	const worktree = await mkdtemp(join(tmpdir(), 'fleet-ci-'))
 	try {
 		const added = await shell(root, ['git', 'worktree', 'add', '--detach', worktree, ref])
@@ -103,9 +110,12 @@ const check = async (repository: string, tarball: string, pkg: string, branch?: 
 			[worktree, ['bun', 'install']],
 			[worktree, ci],
 		)
-		if (!baseline) return row('fail', tail(red.output))
+		if (!baseline) return row('fail', tail(red.output), await keep(red.output))
 		const newFailures = [...failureLines(red.output).difference(failureLines(baseline.output))]
-		return newFailures.length > 0 ? row('fail', newFailures.slice(-6).join('\n')) : row('hold', tail(red.output))
+		const log = await keep(`${red.output}\n--- with the installed version ---\n${baseline.output}`)
+		return newFailures.length > 0
+			? row('fail', newFailures.slice(-6).join('\n'), log)
+			: row('hold', tail(red.output), log)
 	} catch (error) {
 		return row('error', messageOf(error))
 	} finally {
@@ -182,13 +192,13 @@ export const gate = async (
 /** the pre-release gate: every consumer's ci against the package as it would publish, vs the version it has installed */
 export const ci = defineCommand({
 	summary: "pre-release gate: every consumer's ci against the packed working copy, regressions vs pre-existing reds",
-	returns: '[{ repo, ref, behind, status, tail }], one per repo',
+	returns: '[{ repo, ref, behind, status, tail, log? }], one per repo; log is the whole output of a red',
 	input: GATE_INPUT,
 	description: `Packs the package's working copy once, then per consumer: a detached worktree of HEAD, or of --ref where that branch carries commits HEAD lacks (the checkout itself is never touched), the tarball installed wherever it is declared, then its ci script (or tren ci).\nRed with the tarball: a regression, unless the installed version fails with every same failure line too, which is a pre-existing hold.\nA repo that cannot be tested is an error row and fails the run.`,
 	run: (input) =>
 		gate(input, (row) =>
 			console.error(
-				`${MARK[row.status].padEnd(5)} ${row.repo}${refLabel(row)}${row.tail ? `\n${row.tail.replaceAll(/^/gm, ' '.repeat(8))}` : ''}`,
+				`${MARK[row.status].padEnd(5)} ${row.repo}${refLabel(row)}${row.log ? `  ${row.log}` : ''}${row.tail ? `\n${row.tail.replaceAll(/^/gm, ' '.repeat(8))}` : ''}`,
 			),
 		),
 	text: (rows) => {
