@@ -1,4 +1,21 @@
 {
 	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
-	"extends": ["github>trenaryja/config//renovate/base"]
+	"extends": ["github>trenaryja/config//renovate/base"],
+	"packageRules": [
+		{
+			"description": "config ships eslint, prettier and their plugins pinned exactly, so a lint or format change reaches the fleet only with a config release",
+			"matchDepTypes": ["dependencies"],
+			"matchPackageNames": [
+				"eslint",
+				"eslint-*",
+				"@eslint/*",
+				"@next/eslint-plugin-next",
+				"typescript-eslint",
+				"globals",
+				"prettier",
+				"prettier-*"
+			],
+			"rangeStrategy": "pin"
+		}
+	]
 }
