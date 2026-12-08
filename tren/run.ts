@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { GENERATED_GLOBS } from '../eslint/generated-globs.js'
 import { ignoreFiles, unownedPaths } from '../eslint/ignore-files.js'
 import { type Context, Refusal } from '../lib/cli/index.ts'
-import { findUp, git, gitRoot, memberDir, readManifest, spawn } from './repo.ts'
+import { findUp, gitRoot, memberDir, readManifest, spawn, trackedFiles } from './repo.ts'
 
 /** from tren's own install, not the repo root, so any linker works */
 const own = (specifier: string) => {
@@ -33,20 +33,8 @@ const memberDirs = async () => R.unique(((await readManifest('package.json')).wo
 /** per-file, so one edit re-lints one file; a lint error that a type change plants in an untouched file surfaces in CI, which never caches */
 const eslintCache = async () => {
 	const root = gitRoot(process.cwd())
-	/** eslint's own key covers its config, not plugin versions or tsconfig, so those name the cache */
-	const keyFiles = git(
-		root,
-		'ls-files',
-		'-z',
-		'--cached',
-		'--others',
-		'--exclude-standard',
-		'--',
-		'bun.lock',
-		':(glob)**/tsconfig*.json',
-	)
-		.split('\0')
-		.filter(Boolean)
+	/** eslint's own key covers its config, not plugin versions, tsconfig or the manifests import-x checks dependencies against, so those name the cache */
+	const keyFiles = trackedFiles(root, ':(glob)**/bun.lock', ':(glob)**/package.json', ':(glob)**/tsconfig*.json')
 	const hasher = new Bun.CryptoHasher('sha1')
 	for (const [path, bytes] of await Promise.all(
 		keyFiles.map(async (file) => [file, await Bun.file(join(root, file)).bytes()] as const),

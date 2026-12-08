@@ -21,9 +21,11 @@ export const git = (root: string, ...args: readonly string[]) =>
 
 export const gitRoot = (directory: string) => git(directory, 'rev-parse', '--show-toplevel')
 
-/** repo-relative paths git tracks or would add: untracked but not ignored counts */
-export const trackedFiles = (root: string) =>
-	git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0').filter(Boolean)
+/** repo-relative paths git tracks or would add, limited to `pathspecs` when given: untracked but not ignored counts, deleted but not yet committed doesn't */
+export const trackedFiles = (root: string, ...pathspecs: readonly string[]) =>
+	git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...pathspecs)
+		.split('\0')
+		.filter((path) => path && existsSync(join(root, path)))
 
 /** unreadable reads as empty */
 export const readText = (path: string) =>
