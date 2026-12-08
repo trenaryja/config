@@ -82,6 +82,8 @@ await runCli('bun fleet', {
 			const server = Bun.serve({
 				hostname: '127.0.0.1',
 				port: 0,
+				/** Bun's default 10 s closed /board mid-audit (a cold npm cache measured 11 s), which the page read as "Failed to fetch"; 255 is Bun's max */
+				idleTimeout: 255,
 				routes: {
 					'/': page,
 					'/board': async () =>
