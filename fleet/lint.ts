@@ -95,7 +95,7 @@ const runEslint = async ({ cwd, files, working, flags }: Batch, capKb: number) =
 	const swap = working ? ['--import', `${import.meta.dir}/swap-eslint.ts`] : []
 	const proc = Bun.spawn(['node', ...swap, eslintPath, '--format', 'json', '--no-warn-ignored', ...flags, ...files], {
 		cwd,
-		stderr: 'ignore',
+		stderr: 'pipe',
 	})
 	const watch = { killed: false }
 	const watchdog = setInterval(() => {
@@ -109,9 +109,16 @@ const runEslint = async ({ cwd, files, working, flags }: Batch, capKb: number) =
 				// ESRCH: the process exited between ps and kill
 			}
 	}, 200)
-	const stdout = await proc.stdout.text()
+	const [stdout, stderr] = await Promise.all([proc.stdout.text(), proc.stderr.text()])
 	clearInterval(watchdog)
-	return watch.killed ? undefined : lintResults.parse(JSON.parse(stdout.slice(stdout.indexOf('['))))
+	if (watch.killed) return
+	/** eslint exits 1 on lint errors, 2 when it crashed, and a crash prints no JSON */
+	const start = stdout.indexOf('[')
+	if (start === -1)
+		throw new Error(
+			`${cwd}: eslint exited ${await proc.exited} without results: ${stderr.trim().split('\n').slice(-5).join('\n') || '(no stderr)'}`,
+		)
+	return lintResults.parse(JSON.parse(stdout.slice(start)))
 }
 
 const lintSplit = async (batch: Batch): Promise<{ results: z.infer<typeof lintResults>; unlinted: string[] }> => {
