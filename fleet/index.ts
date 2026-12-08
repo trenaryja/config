@@ -1,13 +1,14 @@
 import { defineCommand, runCli } from '../cli/index.ts'
 import { messageOf } from '../tren/repo.ts'
 import { npmRegistry } from '../tren/versions.ts'
-import { audit, formatText, holdsDetail } from './audit.ts'
+import { audit, candidatesDetail, formatText, holdsDetail } from './audit.ts'
 import { ci } from './ci.ts'
 import { doctor } from './doctor.ts'
 import { formatGit, gitAudit } from './git.ts'
 import { formatBoard } from './html.ts'
 import page from './index.html'
 import { lint, scan, scannedAt } from './lint.ts'
+import { block } from './table.ts'
 
 let scanning: string | undefined
 let scanError: string | undefined
@@ -53,10 +54,16 @@ await runCli('bun fleet', {
 	holds: defineCommand({
 		summary:
 			"every hold in the fleet: a release prints them so a generic one is ported into config's presets before it ships",
-		returns: 'the holds, one per line',
+		returns: 'the holds, one per line, then each rule held in two or more repos',
 		input: {},
-		run: async () => holdsDetail(await audit()),
-		text: ({ title, lines }) => [title, ...lines.map((line) => `  ${line.text}`)].join('\n'),
+		run: async () => {
+			const rows = await audit()
+			return { holds: holdsDetail(rows), candidates: candidatesDetail(rows) }
+		},
+		text: ({ holds, candidates }) =>
+			[holds.title, ...holds.lines.map((line) => `  ${line.text}`), ...block(candidates.title, candidates.lines)].join(
+				'\n',
+			),
 	}),
 	git: defineCommand({
 		summary: 'every repo under ~/Git: unpushed work, stale clones, unlinked branches',

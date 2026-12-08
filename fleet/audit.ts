@@ -201,6 +201,35 @@ export const holdsDetail = (rows: readonly Row[]) => {
 	return { title: `${lines.length} holds, each a goal to remove`, lines }
 }
 
+/** the rules a hold switches off: an eslint directive's list, a fleet lint `silenced:` hit, or a `@ts-` directive */
+const heldRules = ({ message }: Finding) => {
+	const ts = /@ts-(?:expect-error|ignore|nocheck)/.exec(message)?.[0]
+	if (ts) return [ts]
+	const list = /(?:eslint-disable(?:-next-line|-line)?|^silenced:) (?<list>[^\s*,]+(?:, ?[^\s*,]+)*)/.exec(message)
+		?.groups?.list
+	return list?.split(',').map((rule) => rule.trim()) ?? []
+}
+
+/** a rule held in two or more repos is config's to settle: a preset change, a narrower rule, or a fix the repos share */
+export const candidatesDetail = (rows: readonly Row[]) => {
+	const repos = Map.groupBy(
+		R.uniqueBy(
+			rows.flatMap((row) =>
+				KINDS.flatMap((kind) => row.cells[kind]?.notes ?? []).flatMap((finding) =>
+					heldRules(finding).map((rule) => ({ rule, repo: row.repo })),
+				),
+			),
+			({ rule, repo }) => `${rule} ${repo}`,
+		),
+		({ rule }) => rule,
+	)
+	const lines = R.sortBy(
+		[...repos].filter(([, held]) => held.length > 1),
+		[([, held]) => held.length, 'desc'],
+	).map(([rule, held]) => ({ text: `${rule}: ${held.map(({ repo }) => repo).join(', ')}`, tone: 'bg-warning/10' }))
+	return { title: `${lines.length} rules held in two or more repos, each a config candidate`, lines }
+}
+
 /** every update the fleet takes once it ages past minimumReleaseAge */
 export const waitingDetail = (rows: readonly Row[]) => {
 	const lines = rows.flatMap((row) =>
