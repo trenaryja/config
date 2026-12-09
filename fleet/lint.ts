@@ -200,6 +200,8 @@ const changedAt = (repository: string) => {
 		mtime(git(root, 'rev-parse', '--git-path', 'index')),
 		/** an install moves the plugins both passes lint with, committed or not */
 		mtime('bun.lock'),
+		/** a reinstall against an unchanged lockfile still swaps what the baseline lints with: bun touches node_modules on every install */
+		mtime('node_modules'),
 	)
 }
 
