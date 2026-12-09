@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { GENERATED_GLOBS } from '../eslint/generated-globs.js'
 import { ignoreFiles, unownedPaths } from '../eslint/ignore-files.js'
 import { type Context, Refusal } from '../lib/cli/index.ts'
-import { findUp, gitRoot, memberDir, readManifest, spawn, trackedFiles } from './repo.ts'
+import { depsOf, findUp, gitRoot, memberDir, readManifest, spawn, trackedFiles } from './repo.ts'
 
 /** from tren's own install, not the repo root, so any linker works */
 const own = (specifier: string) => {
@@ -26,6 +26,12 @@ export const run = (
 	cmd: readonly string[],
 	{ cwd, stdout = 'inherit', env = {} }: { cwd?: string; stdout?: 'inherit' | 2; env?: Record<string, string> } = {},
 ) => spawn(cmd, { cwd, env: { ...compileCache, ...process.env, ...env }, stdio: ['inherit', stdout, 'inherit'] }).exited
+
+/** a Next app's route types, which type-aware lint reads: fix and chk both generate them first, so neither lints, nor caches a verdict, against types the other sees differently; typegen loads next.config, whose env.ts import would demand runtime secrets a static check never needs */
+export const nextTypegen = async (stdout: 'inherit' | 2) =>
+	(await Bun.file('package.json').exists()) && 'next' in depsOf(await manifest())
+		? run(['bun', 'next', 'typegen'], { stdout, env: { SKIP_ENV_VALIDATION: '1' } })
+		: 0
 
 /** a workspace root leaves its members to their own chk, which turbo filters and caches per package */
 const memberDirs = async () => R.unique(((await readManifest('package.json')).workspaces ?? []).map(memberDir))
