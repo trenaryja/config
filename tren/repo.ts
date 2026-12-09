@@ -119,9 +119,14 @@ export const editScripts = (
 /** a workspace glob's top directory: `packages/*` -> `packages` */
 export const memberDir = (glob: string) => glob.replace(/\/.*/, '')
 
+/** eslint's bin and tsc turn on node's compile cache, which bun honors: it keys entries by path and never evicts, so every worktree added ~73 MB with no measurable speedup on a 15 s lint, and fleet ci's fresh checkout per run grew it to 10 GB; setting `NODE_COMPILE_CACHE` opts back in */
+export const withoutCompileCache = (env: Record<string, string | undefined>) =>
+	env.NODE_COMPILE_CACHE ? env : { NODE_DISABLE_COMPILE_CACHE: '1', ...env }
+
+/** every child tren starts goes through here, so each gets the compile-cache default */
 export const spawn = (cmd: readonly string[], options: Parameters<typeof Bun.spawn>[1] = {}) => {
 	try {
-		return Bun.spawn([...cmd], options)
+		return Bun.spawn([...cmd], { ...options, env: withoutCompileCache(options.env ?? process.env) })
 	} catch (error) {
 		if (!messageOf(error).includes('Executable not found')) throw error
 		throw new Error(

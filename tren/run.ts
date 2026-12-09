@@ -18,14 +18,11 @@ const own = (specifier: string) => {
 
 export const manifest = () => readManifest('package.json')
 
-/** eslint's bin turns on node's compile cache, which keys entries by path and never evicts: every worktree added ~73 MB, with no measurable speedup on a 15 s lint; setting `NODE_COMPILE_CACHE` opts back in */
-const compileCache = process.env.NODE_COMPILE_CACHE ? {} : { NODE_DISABLE_COMPILE_CACHE: '1' }
-
 /** exit code of a command with stdio streamed through; `stdout: 2` sends its stdout to stderr, keeping ours for data; `env` reaches this child only */
 export const run = (
 	cmd: readonly string[],
 	{ cwd, stdout = 'inherit', env = {} }: { cwd?: string; stdout?: 'inherit' | 2; env?: Record<string, string> } = {},
-) => spawn(cmd, { cwd, env: { ...compileCache, ...process.env, ...env }, stdio: ['inherit', stdout, 'inherit'] }).exited
+) => spawn(cmd, { cwd, env: { ...process.env, ...env }, stdio: ['inherit', stdout, 'inherit'] }).exited
 
 /** a Next app's route types, which type-aware lint reads: fix and chk both generate them first, so neither lints, nor caches a verdict, against types the other sees differently; typegen loads next.config, whose env.ts import would demand runtime secrets a static check never needs */
 export const nextTypegen = async (stdout: 'inherit' | 2) =>
