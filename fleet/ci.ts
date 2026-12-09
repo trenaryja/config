@@ -1,11 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import * as R from 'remeda'
 import { z } from 'zod'
 import { defineCommand, Refusal } from '../lib/cli/index.ts'
 import { messageOf } from '../lib/index.ts'
-import { readManifest } from '../tren/repo.ts'
+import { readManifest, withoutCompileCache } from '../tren/repo.ts'
 import { eachRepo, findConsumers, GIT, manifests } from './discover.ts'
 
 /** measured 2026-10-30, 24 consumers on 10 cores/16 GB: 2 at once 6:50, 4 at once 6:56 with load 40 and free memory near zero; each ci already fans out (turbo, tsc, next) */
@@ -17,7 +17,7 @@ const shell = async (cwd: string, cmd: readonly string[]) => {
 		stdout: 'pipe',
 		stdin: 'ignore',
 		/** as ci.yml sets it: env.ts would demand runtime secrets a CI run never holds */
-		env: { ...process.env, SKIP_ENV_VALIDATION: '1' },
+		env: withoutCompileCache({ ...process.env, SKIP_ENV_VALIDATION: '1' }),
 	})
 	const output = Bun.stripANSI(await proc.stdout.text())
 	return { code: await proc.exited, output }
@@ -30,6 +30,28 @@ const steps = async (...commands: readonly (readonly [cwd: string, cmd: readonly
 		if (result.code) return result
 	}
 }
+
+/** scratch dirs carry their run's pid: a run killed before its `finally` (the dashboard restarting mid-gate) left three checkouts, 3.7 GB, that only a dead pid marks as orphaned */
+const scratchDir = (kind: '' | 'pack-') => mkdtemp(join(tmpdir(), `fleet-ci-${kind}${process.pid}-`))
+
+const alive = (pid: number) => {
+	try {
+		process.kill(pid, 0)
+		return true
+	} catch {
+		/** EPERM too: a pid another user owns is never one of our runs */
+		return false
+	}
+}
+
+/** a later `git worktree prune` in the consumer drops an orphan's registration once its directory is gone */
+const sweepOrphans = async () =>
+	Promise.all(
+		(await readdir(tmpdir())).flatMap((name) => {
+			const pid = Number(/^fleet-ci-(?:pack-)?(\d+)-/.exec(name)?.[1])
+			return pid && !alive(pid) ? [rm(join(tmpdir(), name), { recursive: true, force: true })] : []
+		}),
+	)
 
 const tail = (output: string) => output.trim().split('\n').slice(-6).join('\n')
 
@@ -85,7 +107,7 @@ const check = async (repository: string, tarball: string, pkg: string, branch?: 
 		await Bun.write(path, output)
 		return path
 	}
-	const worktree = await mkdtemp(join(tmpdir(), 'fleet-ci-'))
+	const worktree = await scratchDir('')
 	try {
 		const added = await shell(root, ['git', 'worktree', 'add', '--detach', worktree, ref])
 		if (added.code) return row('error', tail(added.output))
@@ -169,7 +191,8 @@ export const gate = async (
 			`valid: ${consumers.join(', ')}`,
 		)
 	const targets = repos.length > 0 ? repos : consumers
-	const scratch = await mkdtemp(join(tmpdir(), 'fleet-ci-pack-'))
+	await sweepOrphans()
+	const scratch = await scratchDir('pack-')
 	try {
 		const tarball = join(scratch, 'package.tgz')
 		const packed = await shell(root, ['bun', 'pm', 'pack', '--quiet', '--filename', tarball])
