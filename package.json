@@ -1,6 +1,6 @@
 {
 	"name": "@trenaryja/config",
-	"version": "0.5.0",
+	"version": "0.5.1",
 	"description": "Shared eslint, prettier, tsconfig, Renovate and release-it config for Bun repos, plus a tren CLI",
 	"repository": {
 		"type": "git",
