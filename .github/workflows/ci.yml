@@ -8,6 +8,10 @@ on:
       apt-packages:
         description: Space-separated Ubuntu packages the repo's build needs beyond the runner image, e.g. libasound2-dev for cpal
         type: string
+      uv:
+        description: Install uv, for a build that runs a Python tool through uvx (font's fontTools), as the Macs have it
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,6 +28,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
+      - if: inputs.uv
+        uses: astral-sh/setup-uv@v10
       - if: inputs.apt-packages
         run: sudo apt-get update -qq && sudo apt-get install -y -qq $PACKAGES
         env:
