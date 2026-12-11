@@ -31,6 +31,11 @@
 			"description": "typescript-eslint needs the `typescript` JS API, which TS 7 lacks, and 8.73's EXPERIMENTAL_backend is opt-in only; drop once typescript-eslint admits typescript@7.0.0",
 			"matchDepNames": ["typescript"],
 			"allowedVersions": "<7"
+		},
+		{
+			"description": "babel-plugin-react-compiler 1.0.0 is built on @babel/types 7: under @babel/core 8 it bails on every destructured parameter default (BuildHIR::lowerAssignment AssignmentPattern), shipping those hooks and components unmemoized where tren compiler can't see them; drop once babel-plugin-react-compiler admits @babel/types@8.0.0",
+			"matchDepNames": ["@babel/core"],
+			"allowedVersions": "<8"
 		}
 	]
 }

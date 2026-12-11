@@ -4,6 +4,7 @@ import chk from './chk.ts'
 import ci from './ci.ts'
 import clean from './clean.ts'
 import comments from './comments.ts'
+import compiler from './compiler.ts'
 import doctor from './doctor.ts'
 import fix from './fix.ts'
 import reinstall from './reinstall.ts'
@@ -16,4 +17,4 @@ if (Bun.semver.order(Bun.version, BUN_FLOOR) < 0) {
 	process.exit(2)
 }
 
-await runCli('tren', { chk, ci, clean, comments, doctor, fix, reinstall, update })
+await runCli('tren', { chk, ci, clean, comments, compiler, doctor, fix, reinstall, update })

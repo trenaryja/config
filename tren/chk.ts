@@ -1,6 +1,7 @@
-import { basename, dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { type Context, defineCommand } from '../lib/cli/index.ts'
-import { trackedFiles } from './repo.ts'
+import { usesReactCompiler } from './compiler.ts'
+import { gitRoot, readManifest, trackedFiles } from './repo.ts'
 import { eslint, eslintArgs, fmt, nextTypegen, repoRoot, runSteps, stepsResult } from './run.ts'
 
 /** `bun check` fails on "Nothing to check" without one */
@@ -13,6 +14,17 @@ const nestedProjects = (files: readonly string[]) => {
 		.filter((file) => file.includes('/') && basename(file) === 'tsconfig.json')
 		.map(dirname)
 		.filter((dir) => packages.every((pkg) => dir !== pkg && !dir.startsWith(`${pkg}/`)))
+}
+
+/** React Compiler runs per app, but a workspace app compiles its sibling packages' source too, so the git root checks every file once, and a member leaves it to the root */
+const compilesReact = async (files: readonly string[]) => {
+	const root = process.cwd()
+	if (gitRoot(root) !== root) return false
+	const manifests = files.filter((file) => basename(file) === 'package.json')
+	const uses = await Promise.all(
+		manifests.map(async (path) => usesReactCompiler({ root, files }, path, await readManifest(join(root, path)))),
+	)
+	return uses.some(Boolean)
 }
 
 export const runChecks = async (args: readonly string[], context: Context) => {
@@ -28,6 +40,9 @@ export const runChecks = async (args: readonly string[], context: Context) => {
 			),
 			['format', await fmt('--check')],
 			['eslint', await eslint(args, '--max-warnings=0')],
+			...((await compilesReact(files))
+				? [['tren compiler', [process.execPath, join(import.meta.dir, 'index.ts'), 'compiler']] as const]
+				: []),
 		],
 		context,
 		{ keepGoing: true },
