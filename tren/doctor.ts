@@ -12,6 +12,7 @@ import { holdTriggerFindings, TRIGGER as RENOVATE_TRIGGER } from './holds.ts'
 import { defaultImportFindings } from './imports.ts'
 import { TRIGGER as ISSUE_TRIGGER, issueTriggerFindings } from './issues.ts'
 import { eslintConfigFindings, packageFindings, tsconfigFindings } from './presets.ts'
+import { releaseTriggerFindings } from './releases.ts'
 import {
 	CODE,
 	type Ctx,
@@ -253,6 +254,7 @@ const REGISTRY = [
 		]
 	}),
 	entry('issue-triggers', 'registry', 'eslint', issueTriggerFindings),
+	entry('release-triggers', 'none', 'eslint', releaseTriggerFindings),
 	entry('support-triggers', 'registry', 'eslint', supportTriggerFindings),
 	entry('tsconfig', 'none', 'tsconfig', eachManifest(tsconfigFindings)),
 	entry('types-major', 'none', 'deps', eachManifest(typesMajorFindings)),

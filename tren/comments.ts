@@ -20,7 +20,7 @@ const WRAPPED = /^(?:(?![-=*_─━═]{2})[^\w\s])*\s*[-=*_─━═]{2}.*[-=*_
 const HOW_TO_RUN = /^(?:example|how to run|invoke|run|usage)\s*:/i
 const TODO = /\b(?:FIXME|HACK|TODO|WIP|XXX)\b/
 const ANCHOR =
-	/->|=>|@?[\w.-]+\/[\w./-]+|\.(?:js|py|sh|tf|ts|tsx|yml)\b|#\d+|\b(?:after|before|blocked|drop when|migrate to|move to|once|pending|replace with|switch to|until|when)\b/i
+	/->|=>|@?[\w.-]+\/[\w./-]+|\.(?:js|py|sh|tf|ts|tsx|yml)\b|#\d+|\b(?:after|before|blocked|drop when|migrate to|move to|once|pending|replace with|switch to|until|when)\b|\b(?:FIXME|TODO|XXX) \[[^\]]+\]/i
 const CODEISH =
 	/^(?:(?:async|await|class|const|else|export|for|function|if|import|interface|let|return|type|var|while)\b|console\.|\}|\)|<\/?[A-Za-z]+[\s/>])/
 const CODETAIL = /[;{]$|\)\s*[;{]$|\s=\s|=>/
