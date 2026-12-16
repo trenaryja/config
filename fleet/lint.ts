@@ -93,6 +93,8 @@ const runEslint = async ({ cwd, files, working, flags }: Batch) => {
 	const swap = working ? ['--import', `${import.meta.dir}/swap-eslint.ts`] : []
 	const proc = Bun.spawn(
 		[
+			/** utility QoS: the scan yields the cores to whatever Justin is doing, and still takes performance cores when they're idle (background QoS pins efficiency cores) */
+			...(process.platform === 'darwin' ? ['taskpolicy', '-c', 'utility'] : []),
 			'node',
 			`--max-old-space-size=${Math.floor(capKb / 1024)}`,
 			...swap,
@@ -217,21 +219,22 @@ export const scan = async (repos: readonly string[] = [], onProgress?: (done: nu
 	const out: Scan[] = []
 	onProgress?.(0, targets.length)
 
-	const cached = await readScans()
+	const [cached, config] = [await readScans(), await configHash()]
 	for (const repository of targets) {
 		/** stamped before linting: a commit landing mid-scan leaves the entry stale */
 		const scannedAt = Date.now()
 		/** the baseline lints with the repo's own install, so only a repo change moves it: a config-only rescan halves the eslint runs */
 		const prior = cached.find((entry) => entry.repo === repository && changedAt(repository) <= entry.scannedAt)
+		const baseline = prior?.baseline ?? (await lintRepository(repository, false, '--report-unused-disable-directives'))
 		/** most consumers aren't green today: raw counts are noise, only the diff vs the installed config means anything */
-		const result = {
-			repo: repository,
-			scannedAt: prior?.scannedAt ?? scannedAt,
-			config: await configHash(),
-			baseline: prior?.baseline ?? (await lintRepository(repository, false, '--report-unused-disable-directives')),
-			working: await lintRepository(repository, true, '--report-unused-disable-directives'),
-		}
-		console.error(`  ${repository}: ${result.working.length} live${prior ? ' (baseline reused)' : ''}`)
+		const [working, reuse] =
+			prior?.config === config
+				? [prior.working, 'repo and config unchanged: nothing linted']
+				: (await installsWorking(repository))
+					? [baseline, 'installed config is the working one: working pass skipped']
+					: [await lintRepository(repository, true, '--report-unused-disable-directives'), undefined]
+		const result = { repo: repository, scannedAt: prior?.scannedAt ?? scannedAt, config, baseline, working }
+		console.error(`  ${repository}: ${working.length} live${reuse ? ` (${reuse})` : ''}`)
 		out.push(result)
 		onProgress?.(out.length, targets.length)
 	}
@@ -263,8 +266,46 @@ const readScans = () => loadScans().catch(() => [])
 
 export const scannedAt = () => (cache().size ? new Date(cache().lastModified) : undefined)
 
-const configHash = async () =>
-	new Bun.CryptoHasher('sha1').update(await Bun.file(`${import.meta.dir}/../eslint/index.js`).bytes()).digest('hex')
+const ROOT = resolve(import.meta.dir, '..')
+const eslintSources = () => [...new Bun.Glob('eslint/*.js').scanSync(ROOT)].toSorted()
+
+/** what the working pass lints with: the eslint sources, and the plugin versions config's own lockfile resolves them against */
+const configHash = async () => {
+	const hasher = new Bun.CryptoHasher('sha1')
+	for (const file of [...eslintSources(), 'bun.lock']) hasher.update(await Bun.file(join(ROOT, file)).bytes())
+	return hasher.digest('hex')
+}
+
+const versionAt = async (directory: string, dep: string) => {
+	const manifest = findUp(directory, `node_modules/${dep}/package.json`)
+	return manifest && z.object({ version: z.string() }).parse(await Bun.file(manifest).json()).version
+}
+
+/** the installed config matches the working one byte for byte and resolves every dependency to the same version: its working pass would repeat the baseline */
+const installsWorking = async (repository: string) => {
+	const manifest = findUp(`${GIT}/${repository}`, 'node_modules/@trenaryja/config/package.json')
+	if (!manifest) return false
+	const installed = dirname(manifest)
+	const self = z
+		.object({ dependencies: z.record(z.string(), z.string()) })
+		.parse(await Bun.file(join(ROOT, 'package.json')).json())
+	const sources = await Promise.all(
+		eslintSources().map(async (file) =>
+			Bun.file(join(installed, file))
+				.exists()
+				.then(
+					async (exists) =>
+						exists && (await Bun.file(join(installed, file)).text()) === (await Bun.file(join(ROOT, file)).text()),
+				),
+		),
+	)
+	const deps = await Promise.all(
+		Object.keys(self.dependencies).map(
+			async (dep) => (await versionAt(installed, dep)) === (await versionAt(ROOT, dep)),
+		),
+	)
+	return [...sources, ...deps].every(Boolean)
+}
 
 const rescanCommand = (repos: readonly string[]) => `bun fleet lint scan ${repos.join(' ')}`
 
@@ -273,7 +314,9 @@ const freshScans = async () => {
 	const [scans, config] = [await loadScans(), await configHash()]
 	const old = scans.filter((entry) => entry.config !== config).map((entry) => entry.repo)
 	if (old.length)
-		throw new Error(`stale: ${old.join(', ')} scanned before eslint/index.js changed; run ${rescanCommand(old)}`)
+		throw new Error(
+			`stale: ${old.join(', ')} scanned before config's eslint sources or lockfile changed; run ${rescanCommand(old)}`,
+		)
 	return scans
 }
 
@@ -317,7 +360,10 @@ export const lintCells = async (consumers: readonly string[]) => {
 			return unlint(`stale: ${repository} changed after its last scan; run ${command}`, repository)
 		return cached.config === config
 			? scanCell(cached)
-			: unlint(`stale: ${repository} was scanned before eslint/index.js changed; run ${command}`, repository)
+			: unlint(
+					`stale: ${repository} was scanned before config's eslint sources or lockfile changed; run ${command}`,
+					repository,
+				)
 	}
 }
 
