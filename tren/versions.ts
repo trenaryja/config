@@ -140,7 +140,7 @@ const namesMatch = (patterns: readonly string[], name: string) => {
 
 export const renovateConfig = async (path: string) => renovateSchema.parse(await readJson(path))
 
-/** an `allowedVersions` hold lives while engines backs it, or its `description` says why; the repo's minimumReleaseAge overrides the preset's, null turning it off */
+/** an `allowedVersions` hold lives while its `description` says why; the repo's minimumReleaseAge overrides the preset's, null turning it off */
 const renovatePolicy = async (root: string) => {
 	const [base, repo] = [
 		await renovateConfig(join(import.meta.dir, '../renovate/base.json')),
@@ -205,13 +205,6 @@ const behindIn = async (
 		notice ? { path: manifest, message: `${dep} is deprecated: ${notice}` } : [],
 	)
 	const candidates = new Map(checks.flatMap(({ dep, candidate }) => (candidate ? [[dep, candidate] as const] : [])))
-	const engineOf = (dep: string, version: string) => {
-		const engine = pkg.engines[dep.replace(/^@types\//, '')]
-		// vsce refuses @types/vscode newer than engines.vscode's floor
-		return dep.startsWith('@types/') && engine && Bun.semver.order(version, engine.replace(/^[\^~>=\s]+/, '')) > 0
-			? `engines ${engine}`
-			: undefined
-	}
 	const matching = (dep: string) =>
 		rules.filter(
 			(rule) =>
@@ -225,7 +218,7 @@ const behindIn = async (
 	const moving = new Set(
 		candidates
 			.entries()
-			.filter(([dep, { newest }]) => !engineOf(dep, newest) && blockedBy(dep, newest).length === 0)
+			.filter(([dep, { newest }]) => blockedBy(dep, newest).length === 0)
 			.map(([dep]) => dep),
 	)
 	const behind = [...candidates].map(([dep, candidate]): Behind => {
@@ -233,18 +226,13 @@ const behindIn = async (
 		const message = `${dep} ${current} is behind ${newest}`
 		const found = { dep, path: manifest, versions: { current, latest: newest }, releases }
 		if (moving.has(dep)) return { ...found, message }
-		const engine = engineOf(dep, newest)
-		const holders = engine ? [engine] : []
 		const blocking = blockedBy(dep, newest)
-		const reasons = [
-			...holders,
-			...blocking.filter((rule) => rule.description).map((rule) => `renovate: ${rule.description}`),
-		]
+		const reasons = blocking.filter((rule) => rule.description).map((rule) => `renovate: ${rule.description}`)
 		const undescribed = blocking.filter((rule) => !rule.description).map((rule) => rule.allowedVersions)
-		if (undescribed.length > 0 && holders.length === 0)
+		if (undescribed.length > 0)
 			return {
 				...found,
-				message: `${message}: renovate allows ${undescribed.join(', ')} with no engines behind it; give the rule a description saying why, or drop it`,
+				message: `${message}: renovate allows ${undescribed.join(', ')}; give the rule a description saying why, or drop it`,
 			}
 		return reasons.length > 0
 			? { ...found, message: `${message}: ${reasons.join('; ')}`, reason: reasons.join('; '), hold: true }

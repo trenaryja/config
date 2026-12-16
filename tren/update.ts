@@ -127,6 +127,14 @@ const updatePass = async (
 				}
 				json[field] = fieldSpecs
 			}
+			/** vsce refuses @types/vscode newer than engines.vscode, so the floor follows the types: the fleet targets the latest of everything */
+			const engines = strings.safeParse(json.engines).data
+			if (!engines) return
+			for (const { dep, to } of changes) {
+				const engine = dep.replace(/^@types\//, '')
+				if (to && dep.startsWith('@types/') && engines[engine] !== undefined) engines[engine] = `^${to}`
+			}
+			json.engines = engines
 		}
 		if (dryRun) {
 			apply(jsonObject.parse(await readJson(join(root, manifest))))
