@@ -40,6 +40,11 @@ export const runChecks = async (args: readonly string[], context: Context) => {
 			),
 			['format', await fmt('--check')],
 			['eslint', await eslint(args, '--max-warnings=0')],
+			/** a release trigger comes due only by a bump made here, so it gates like unicorn's; issue and support triggers ask the network, so they stay doctor's */
+			[
+				'tren doctor release-triggers',
+				[process.execPath, join(import.meta.dir, 'index.ts'), 'doctor', 'release-triggers'],
+			],
 			...((await compilesReact(files))
 				? [['tren compiler', [process.execPath, join(import.meta.dir, 'index.ts'), 'compiler']] as const]
 				: []),
@@ -50,7 +55,7 @@ export const runChecks = async (args: readonly string[], context: Context) => {
 }
 
 export default defineCommand({
-	summary: 'typecheck, format check and lint; the gate before a commit',
+	summary: 'typecheck, format check, lint and due release TODOs; the gate before a commit',
 	...stepsResult,
 	input: { args: eslintArgs },
 	run: ({ args }, context) => {
