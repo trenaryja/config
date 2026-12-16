@@ -250,15 +250,17 @@ const cacheSchema = z.object({
 
 /** The compiler reads one file at a time: a file's findings hold while it, this module and the compiler are unchanged */
 const salt = async () =>
-	Bun.hash(
-		(
-			await Promise.all(
-				[import.meta.path, Bun.resolveSync('babel-plugin-react-compiler/package.json', import.meta.dir)].map((path) =>
-					Bun.file(path).text(),
-				),
-			)
-		).join('\0'),
-	).toString()
+	String(
+		Bun.hash(
+			(
+				await Promise.all(
+					[import.meta.path, Bun.resolveSync('babel-plugin-react-compiler/package.json', import.meta.dir)].map((path) =>
+						Bun.file(path).text(),
+					),
+				)
+			).join('\0'),
+		),
+	)
 
 export const droppedCaches = async (root: string, files: readonly string[]) => {
 	const cachePath = join(root, 'node_modules/.cache/tren-compiler.json')
@@ -272,7 +274,7 @@ export const droppedCaches = async (root: string, files: readonly string[]) => {
 	const reported: typeof previous = {}
 	for (const file of files) {
 		const source = await Bun.file(join(root, file)).text()
-		const hash = Bun.hash(source).toString()
+		const hash = String(Bun.hash(source))
 		const hit = previous[file]
 		reported[file] = hit?.hash === hash ? hit : { hash, findings: droppedIn(file, source) }
 	}
